@@ -56,6 +56,10 @@ class StateManager(QObject):
     def current_track_id(self) -> int:
         return self.tracks[self.current_idx]["db_id"]
 
+    def current_track_info(self) -> dict:
+        """Return the full dictionary (db_id, title, album, artist, path) of the active track."""
+        return self.tracks[self.current_idx]
+
     def start_playback(self):
         """Play the current track from the beginning."""
         track = self.tracks[self.current_idx]

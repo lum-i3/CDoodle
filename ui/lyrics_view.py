@@ -10,6 +10,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 from ui.player_view import SpinningCD
+from core.lyrics_fetcher import LyricsFetchWorker
 
 LYRICS_DIR = Path("data") / "lyrics"
 LYRICS_DIR.mkdir(parents=True, exist_ok=True)
@@ -122,6 +123,18 @@ class LyricsView(QWidget):
             "font-size: 13px; font-weight: bold; color: #880E4F; border: none;"
         )
 
+        self.fetch_worker = None
+
+        self.fetch_btn = QPushButton("Fetch .lrc")
+        self.fetch_btn.setFixedSize(88, 28)
+        self.fetch_btn.setStyleSheet(
+            "QPushButton { background-color: #7E57C2; color: #FFFFFF; font-size: 12px;"
+            " font-weight: bold; border-radius: 8px; border: none; }"
+            "QPushButton:pressed { background-color: #5E35B1; }"
+            "QPushButton:disabled { background-color: #B39DDB; }"
+        )
+        self.fetch_btn.clicked.connect(self._fetch_lyrics)
+
         self.save_btn = QPushButton("Save Lyrics")
         self.save_btn.setFixedSize(96, 28)
         self.save_btn.setStyleSheet(
@@ -133,6 +146,7 @@ class LyricsView(QWidget):
 
         header_row.addWidget(lyrics_title)
         header_row.addStretch()
+        header_row.addWidget(self.fetch_btn)
         header_row.addWidget(self.save_btn)
 
         self.lyrics_editor = QTextEdit()
@@ -205,3 +219,31 @@ class LyricsView(QWidget):
     def _on_playback_changed(self, is_playing: bool):
         self.cd_widget.set_playing(is_playing)
         self.play_btn.setText("Pause" if is_playing else "Play")
+
+    def _fetch_lyrics(self):
+        if self.fetch_worker is not None and self.fetch_worker.isRunning():
+            return
+
+        track = self.state.current_track_info()
+        self.fetch_btn.setEnabled(False)
+        self.fetch_btn.setText("Loading...")
+
+        self.fetch_worker = LyricsFetchWorker(
+            track_id=track["db_id"],
+            title=track["title"],
+            artist=track.get("artist", "Unknown Artist"),
+            album=track["album"],
+            parent=self,
+        )
+        self.fetch_worker.finished_fetch.connect(self._on_lyrics_fetched)
+        self.fetch_worker.start()
+
+    def _on_lyrics_fetched(self, lyrics_text: str, status: str):
+        # Verify the user is still on the same track before updating the editor
+        if lyrics_text and self.fetch_worker.track_id == self.state.current_track_id():
+            self.lyrics_editor.setPlainText(lyrics_text)
+            self.state.db.save_lyrics(self.fetch_worker.track_id, lyrics_text)
+
+        self.fetch_btn.setEnabled(True)
+        self.fetch_btn.setText(status)
+        QTimer.singleShot(1500, lambda: self.fetch_btn.setText("Fetch .lrc"))
