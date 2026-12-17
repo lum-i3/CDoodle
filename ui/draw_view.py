@@ -274,17 +274,17 @@ class DrawView(QWidget):
         top_row.addWidget(self.play_btn)
         top_row.addWidget(next_btn)
 
-        progress = QProgressBar()
-        progress.setRange(0, 100)
-        progress.setValue(35)
-        progress.setTextVisible(False)
-        progress.setFixedHeight(7)
-        progress.setStyleSheet(
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(7)
+        self.progress.setStyleSheet(
             "QProgressBar { background-color: #FFFFFF; border-radius: 3px; border: none; }"
             "QProgressBar::chunk { background-color: #F06292; border-radius: 3px; }"
         )
         card_layout.addLayout(top_row)
-        card_layout.addWidget(progress)
+        card_layout.addWidget(self.progress)
 
         # 2. Yellow canvas (compact)
         self.canvas = DrawingCanvas(self.model, is_expanded=False)
@@ -377,10 +377,11 @@ class DrawView(QWidget):
         main_layout.addWidget(cd_container)
         main_layout.addLayout(right_layout)
 
-        # Subscribe to shared state and tool updates
+       # Subscribe to shared state and tool updates
         self.state.track_changed.connect(self._on_track_changed)
         self.state.playback_changed.connect(self._on_playback_changed)
-        self.model.tool_updated.connect(self._sync_tool_ui)
+        self.state.progress_changed.connect(self.progress.setValue)
+        self.model.tool_updated.connect(self._sync_tool_ui)        
 
         title, album = self.state.current_track()
         self._on_track_changed(title, album)

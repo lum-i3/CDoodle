@@ -94,18 +94,18 @@ class LyricsView(QWidget):
         top_row.addWidget(self.play_btn)
         top_row.addWidget(next_btn)
 
-        progress = QProgressBar()
-        progress.setRange(0, 100)
-        progress.setValue(35)
-        progress.setTextVisible(False)
-        progress.setFixedHeight(8)
-        progress.setStyleSheet(
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setValue(0)
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(8)
+        self.progress.setStyleSheet(
             "QProgressBar { background-color: #FFFFFF; border-radius: 4px; border: none; }"
             "QProgressBar::chunk { background-color: #F06292; border-radius: 4px; }"
         )
 
         card_layout.addLayout(top_row)
-        card_layout.addWidget(progress)
+        card_layout.addWidget(self.progress)
 
         # 2. Editable lyrics container
         lyrics_card = QWidget()
@@ -178,6 +178,7 @@ class LyricsView(QWidget):
         # Subscribe to shared state signals
         self.state.track_changed.connect(self._on_track_changed)
         self.state.playback_changed.connect(self._on_playback_changed)
+        self.state.progress_changed.connect(self.progress.setValue)
 
         # Initialize with current track and state
         title, album = self.state.current_track()

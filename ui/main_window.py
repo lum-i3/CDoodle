@@ -21,7 +21,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Cyberdeck Music Player - 800x480")
+        self.setWindowTitle("CDoodle")
         self.setFixedSize(SCREEN_W, SCREEN_H)
 
         # QStackedWidget works like a deck of cards:
@@ -62,3 +62,7 @@ class MainWindow(QMainWindow):
     def go_to(self, view_index: int):
         """Switch the visible screen inside QStackedWidget."""
         self.stack.setCurrentIndex(view_index)
+    
+    def closeEvent(self, event):
+        self.state_manager.audio.stop()
+        super().closeEvent(event)

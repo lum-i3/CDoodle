@@ -1,9 +1,6 @@
 import sys
 from PyQt5.QtWidgets import QApplication
 from ui.main_window import MainWindow
-from ui.skins_view import SkinsView
-from ui.player_view import PlayerView
-
 
 def main():
     # 1. QApplication handles system events (clicks, touch, keyboard)

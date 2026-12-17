@@ -150,6 +150,9 @@ class PlayerView(QWidget):
             "QProgressBar { background-color: #FFFFFF; border-radius: 5px; border: none; }"
             "QProgressBar::chunk { background-color: #F06292; border-radius: 5px; }"
         )
+        self.state.progress_changed.connect(self.progress.setValue)
+
+
 
         # Playback buttons (Prev, Play/Pause, Next)
         ctrl_layout = QHBoxLayout()
