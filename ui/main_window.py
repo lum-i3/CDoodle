@@ -1,15 +1,10 @@
-from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QPushButton,
-    QStackedWidget,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt5.QtWidgets import QMainWindow, QStackedWidget
+from core.state_manager import StateManager
+from ui.skins_view import SkinsView
+from ui.player_view import PlayerView
+from ui.lyrics_view import LyricsView
+from ui.draw_view import DrawingModel, DrawView, DrawExpandedView
 
-# Screen resolution constants (5-inch Steren ARD-510 display)
 SCREEN_W = 800
 SCREEN_H = 480
 
@@ -34,20 +29,25 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
 
-        # Temporary placeholder views (each will move to its own module later)
-        self.skins_view = self._build_skins_placeholder()
-        self.player_view = self._build_screen_placeholder(
-            "Screen 1: Main Player (Spinning CD)", "#FCE4EC", VIEW_PLAYER
-        )
-        self.lyrics_view = self._build_screen_placeholder(
-            "Screen 2: Editable Lyrics", "#F3E5F5", VIEW_LYRICS
-        )
-        self.draw_view = self._build_screen_placeholder(
-            "Screen 3: Drawing Canvas (Compact)", "#FFF9C4", VIEW_DRAW, show_expand=True
-        )
-        self.draw_expanded_view = self._build_screen_placeholder(
-            "Screen 3.1: Drawing Canvas (Expanded)", "#FFF59D", VIEW_DRAW_EXPANDED, show_collapse=True
-        )
+        # Shared state models
+        self.state_manager = StateManager()
+        self.drawing_model = DrawingModel(self.state_manager)
+
+        # All 5 modular views
+        self.skins_view = SkinsView()
+        self.skins_view.skin_selected.connect(lambda _: self.go_to(VIEW_PLAYER))
+
+        self.player_view = PlayerView(self.state_manager)
+        self.player_view.navigate_requested.connect(self.go_to)
+
+        self.lyrics_view = LyricsView(self.state_manager)
+        self.lyrics_view.navigate_requested.connect(self.go_to)
+
+        self.draw_view = DrawView(self.state_manager, self.drawing_model)
+        self.draw_view.navigate_requested.connect(self.go_to)
+
+        self.draw_expanded_view = DrawExpandedView(self.state_manager, self.drawing_model)
+        self.draw_expanded_view.navigate_requested.connect(self.go_to)
 
         # Register views in the exact order of the constants
         self.stack.addWidget(self.skins_view)          # 0
@@ -62,90 +62,3 @@ class MainWindow(QMainWindow):
     def go_to(self, view_index: int):
         """Switch the visible screen inside QStackedWidget."""
         self.stack.setCurrentIndex(view_index)
-
-    def _build_skins_placeholder(self) -> QWidget:
-        """Screen 4 (Start): displays only the single active skin."""
-        page = QWidget()
-        page.setStyleSheet("background-color: #C5CAE9;")
-        layout = QVBoxLayout(page)
-        layout.setAlignment(Qt.AlignCenter)
-
-        title = QLabel("Screen 4: Select Your Skin")
-        title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("font-size: 22px; font-weight: bold; color: #880E4F;")
-
-        # Only 1 active skin card (no empty placeholder boxes)
-        skin_btn = QPushButton("Skin 1: Main Theme\n(Click to open Player)")
-        skin_btn.setFixedSize(280, 140)
-        skin_btn.setStyleSheet(
-            "QPushButton { background-color: #F8BBD0; color: #880E4F; font-size: 16px;"
-            " font-weight: bold; border: 3px solid #AD1457; border-radius: 14px; }"
-            "QPushButton:pressed { background-color: #F48FB1; }"
-        )
-        # Selecting the skin navigates directly to Screen 1 (Main Player)
-        skin_btn.clicked.connect(lambda: self.go_to(VIEW_PLAYER))
-
-        layout.addWidget(title)
-        layout.addSpacing(20)
-        layout.addWidget(skin_btn, alignment=Qt.AlignCenter)
-        return page
-
-    def _build_screen_placeholder(
-        self,
-        title_text: str,
-        bg_color: str,
-        current_view: int,
-        show_expand: bool = False,
-        show_collapse: bool = False,
-    ) -> QWidget:
-        """Build a base screen with the bottom navigation bar."""
-        page = QWidget()
-        page.setStyleSheet(f"background-color: {bg_color};")
-        layout = QVBoxLayout(page)
-
-        title = QLabel(title_text)
-        title.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("font-size: 22px; font-weight: bold; color: #2B2B2B;")
-        layout.addStretch()
-        layout.addWidget(title)
-
-        # Toggle button between Screen 3 and Screen 3.1
-        if show_expand:
-            expand_btn = QPushButton("Expand Canvas (Go to 3.1)")
-            expand_btn.setFixedSize(220, 44)
-            expand_btn.clicked.connect(lambda: self.go_to(VIEW_DRAW_EXPANDED))
-            layout.addWidget(expand_btn, alignment=Qt.AlignCenter)
-        elif show_collapse:
-            collapse_btn = QPushButton("Back to Compact View (Go to 3)")
-            collapse_btn.setFixedSize(240, 44)
-            collapse_btn.clicked.connect(lambda: self.go_to(VIEW_DRAW))
-            layout.addWidget(collapse_btn, alignment=Qt.AlignCenter)
-
-        layout.addStretch()
-
-        # Green navigation bar (text placeholders for now)
-        nav_bar = QHBoxLayout()
-        nav_bar.setSpacing(12)
-
-        buttons = [
-            ("Home (Skins)", VIEW_SKINS),
-            ("Star (Player)", VIEW_PLAYER),
-            ("Notes (Lyrics)", VIEW_LYRICS),
-            ("Pencil (Draw)", VIEW_DRAW),
-        ]
-
-        for label, target_idx in buttons:
-            btn = QPushButton(label)
-            btn.setFixedHeight(46)
-            # Highlight the active screen button
-            active = target_idx == current_view
-            bg = "#AED581" if active else "#DCEDC8"
-            btn.setStyleSheet(
-                f"QPushButton {{ background-color: {bg}; color: #33691E;"
-                f" font-weight: bold; border: 2px solid #7CB342; border-radius: 10px; }}"
-            )
-            btn.clicked.connect(lambda _, idx=target_idx: self.go_to(idx))
-            nav_bar.addWidget(btn)
-
-        layout.addLayout(nav_bar)
-        return page
