@@ -136,6 +136,7 @@ class LyricsView(QWidget):
         header_row.addWidget(self.save_btn)
 
         self.lyrics_editor = QTextEdit()
+        self.lyrics_editor.setAcceptRichText(False)  # Paste as plain text only
         self.lyrics_editor.setPlaceholderText("Write or paste song lyrics here...")
         self.lyrics_editor.setStyleSheet(
             "QTextEdit { background-color: #FFFFFF; color: #2B2B2B; font-size: 13px;"
@@ -192,19 +193,15 @@ class LyricsView(QWidget):
     def _on_track_changed(self, title: str, album: str):
         self.song_label.setText(title)
         self.album_label.setText(album)
-        file_path = self._lyrics_file_path(title)
-        if file_path.exists():
-            self.lyrics_editor.setPlainText(file_path.read_text(encoding="utf-8"))
-        else:
-            self.lyrics_editor.clear()
+        saved_text = self.state.db.get_lyrics(self.state.current_track_id())
+        self.lyrics_editor.setPlainText(saved_text)
+
+    def _save_lyrics(self):
+        track_id = self.state.current_track_id()
+        self.state.db.save_lyrics(track_id, self.lyrics_editor.toPlainText())
+        self.save_btn.setText("Saved!")
+        QTimer.singleShot(1200, lambda: self.save_btn.setText("Save Lyrics"))
 
     def _on_playback_changed(self, is_playing: bool):
         self.cd_widget.set_playing(is_playing)
         self.play_btn.setText("Pause" if is_playing else "Play")
-
-    def _save_lyrics(self):
-        title, _ = self.state.current_track()
-        file_path = self._lyrics_file_path(title)
-        file_path.write_text(self.lyrics_editor.toPlainText(), encoding="utf-8")
-        self.save_btn.setText("Saved!")
-        QTimer.singleShot(1200, lambda: self.save_btn.setText("Save Lyrics"))

@@ -48,3 +48,17 @@ class AudioEngine:
     def stop(self):
         if not self.is_mock and self.player is not None:
             self.player.stop()
+
+    def get_time_pos(self) -> float:
+        """Return elapsed playback time in seconds (0.0 if unavailable or mock)."""
+        if self.is_mock or self.player is None:
+            return 0.0
+        pos = self.player.time_pos
+        return float(pos) if pos is not None else 0.0
+
+    def restart_track(self):
+        """Jump back to the beginning of the current track without reloading it."""
+        if self.is_mock or self.player is None:
+            print("[AudioEngine - Mock] Restarting current track.")
+            return
+        self.player.seek(0, reference="absolute")

@@ -143,7 +143,7 @@ class PlayerView(QWidget):
         # Visual progress bar (mocked at 35% until audio engine is connected)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
-        self.progress.setValue(35)
+        self.progress.setValue(0)
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(10)
         self.progress.setStyleSheet(

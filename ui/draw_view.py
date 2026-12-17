@@ -106,15 +106,20 @@ class DrawingModel(QObject):
         self.canvas_updated.emit()
 
     def save_current(self) -> bool:
-        title, _ = self.state.current_track()
-        return self.pixmap.save(str(self._drawing_file_path(title)), "PNG")
+        track_id = self.state.current_track_id()
+        file_path = DRAWINGS_DIR / f"track_{track_id}.png"
+        if self.pixmap.save(str(file_path), "PNG"):
+            self.state.db.save_drawing_path(track_id, str(file_path))
+            return True
+        return False
 
-    def load_for_track(self, title: str):
+    def load_for_track(self, _title: str = ""):
         self.undo_stack.clear()
         self.pixmap.fill(Qt.transparent)
-        file_path = self._drawing_file_path(title)
-        if file_path.exists():
-            loaded = QPixmap(str(file_path))
+        track_id = self.state.current_track_id()
+        saved_path = self.state.db.get_drawing_path(track_id)
+        if saved_path and Path(saved_path).exists():
+            loaded = QPixmap(saved_path)
             if not loaded.isNull():
                 painter = QPainter(self.pixmap)
                 painter.drawPixmap(0, 0, loaded)

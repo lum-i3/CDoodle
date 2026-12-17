@@ -4,6 +4,7 @@ from ui.skins_view import SkinsView
 from ui.player_view import PlayerView
 from ui.lyrics_view import LyricsView
 from ui.draw_view import DrawingModel, DrawView, DrawExpandedView
+from data.db_manager import DatabaseManager
 
 SCREEN_W = 800
 SCREEN_H = 480
@@ -30,7 +31,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.stack)
 
         # Shared state models
-        self.state_manager = StateManager()
+        self.db_manager = DatabaseManager()
+        self.state_manager = StateManager(self.db_manager)
         self.drawing_model = DrawingModel(self.state_manager)
 
         # All 5 modular views
