@@ -13,6 +13,7 @@ class StateManager(QObject):
     track_changed = pyqtSignal(str, str)  # (song_title, album_name)
     playback_changed = pyqtSignal(bool)   # (is_playing)
     progress_changed = pyqtSignal(int)    # (0 to 100)
+    time_changed = pyqtSignal(float)      # Current playback time in seconds
 
     def __init__(self, db_manager: DatabaseManager, parent=None):
         super().__init__(parent)
@@ -37,7 +38,7 @@ class StateManager(QObject):
 
         self.progress_timer = QTimer(self)
         self.progress_timer.timeout.connect(self._poll_progress)
-        self.progress_timer.start(500)
+        self.progress_timer.start(250)
 
     def _register_tracks_in_db(self):
         for idx, track in enumerate(self.tracks, start=1):
@@ -84,6 +85,7 @@ class StateManager(QObject):
         if self.audio.get_time_pos() > RESTART_THRESHOLD_SEC:
             self.audio.restart_track()
             self.progress_changed.emit(0)
+            self.time_changed.emit(0.0)
             return
 
         # Otherwise (within the first 3 seconds), skip to the previous track
@@ -98,3 +100,4 @@ class StateManager(QObject):
     def _poll_progress(self):
         if self.is_playing:
             self.progress_changed.emit(self.audio.get_progress_percent())
+            self.time_changed.emit(self.audio.get_time_pos())

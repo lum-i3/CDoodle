@@ -1,20 +1,20 @@
-from pathlib import Path
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
+from PyQt5.QtGui import QColor, QFont
 from PyQt5.QtWidgets import (
+    QAbstractItemView,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QProgressBar,
     QPushButton,
+    QStackedWidget,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 from ui.player_view import SpinningCD
-from core.lyrics_fetcher import LyricsFetchWorker
-
-LYRICS_DIR = Path("data") / "lyrics"
-LYRICS_DIR.mkdir(parents=True, exist_ok=True)
-
+from core.lyrics_fetcher import LyricsFetchWorker, get_active_line_index, parse_lrc
 
 class LyricsView(QWidget):
     """Screen 2: Spinning CD, playback controls, and editable lyrics per track."""
@@ -124,6 +124,17 @@ class LyricsView(QWidget):
         )
 
         self.fetch_worker = None
+        self.parsed_lyrics = []
+        self.current_lyric_idx = -1
+
+        self.mode_btn = QPushButton("Edit")
+        self.mode_btn.setFixedSize(64, 28)
+        self.mode_btn.setStyleSheet(
+            "QPushButton { background-color: #F48FB1; color: #FFFFFF; font-size: 12px;"
+            " font-weight: bold; border-radius: 8px; border: none; }"
+            "QPushButton:pressed { background-color: #EC407A; }"
+        )
+        self.mode_btn.clicked.connect(self._toggle_lyrics_mode)
 
         self.fetch_btn = QPushButton("Fetch .lrc")
         self.fetch_btn.setFixedSize(88, 28)
@@ -146,19 +157,37 @@ class LyricsView(QWidget):
 
         header_row.addWidget(lyrics_title)
         header_row.addStretch()
+        header_row.addWidget(self.mode_btn)
         header_row.addWidget(self.fetch_btn)
         header_row.addWidget(self.save_btn)
 
+        # Mini stack: index 0 = synced reader, index 1 = plain text editor
+        self.lyrics_stack = QStackedWidget()
+
+        self.synced_list = QListWidget()
+        self.synced_list.setWordWrap(True)
+        self.synced_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.synced_list.setSelectionMode(QAbstractItemView.NoSelection)
+        self.synced_list.setFocusPolicy(Qt.NoFocus)
+        self.synced_list.setStyleSheet(
+            "QListWidget { background-color: #FFFFFF; border: 1px solid #F8BBD0;"
+            " border-radius: 8px; padding: 6px; }"
+            "QListWidget::item { padding: 4px 6px; border-radius: 6px; }"
+        )
+
         self.lyrics_editor = QTextEdit()
-        self.lyrics_editor.setAcceptRichText(False)  # Paste as plain text only
+        self.lyrics_editor.setAcceptRichText(False)
         self.lyrics_editor.setPlaceholderText("Write or paste song lyrics here...")
         self.lyrics_editor.setStyleSheet(
             "QTextEdit { background-color: #FFFFFF; color: #2B2B2B; font-size: 13px;"
             " border: 1px solid #F8BBD0; border-radius: 8px; padding: 6px; }"
         )
 
+        self.lyrics_stack.addWidget(self.synced_list)   # 0: Synced view
+        self.lyrics_stack.addWidget(self.lyrics_editor)  # 1: Edit view
+
         lyrics_layout.addLayout(header_row)
-        lyrics_layout.addWidget(self.lyrics_editor)
+        lyrics_layout.addWidget(self.lyrics_stack)
 
         # 3. Green navigation bar (Home / Skins, Star / Player, Pencil / Draw)
         nav_card = QWidget()
@@ -194,25 +223,25 @@ class LyricsView(QWidget):
         self.state.track_changed.connect(self._on_track_changed)
         self.state.playback_changed.connect(self._on_playback_changed)
         self.state.progress_changed.connect(self.progress.setValue)
+        self.state.time_changed.connect(self._on_time_changed)
 
         # Initialize with current track and state
         title, album = self.state.current_track()
         self._on_track_changed(title, album)
         self._on_playback_changed(self.state.is_playing)
 
-    def _lyrics_file_path(self, title: str) -> Path:
-        safe_name = "".join(c if c.isalnum() else "_" for c in title.lower())
-        return LYRICS_DIR / f"{safe_name}.txt"
-
     def _on_track_changed(self, title: str, album: str):
         self.song_label.setText(title)
         self.album_label.setText(album)
         saved_text = self.state.db.get_lyrics(self.state.current_track_id())
         self.lyrics_editor.setPlainText(saved_text)
+        self._load_synced_view(saved_text)
 
     def _save_lyrics(self):
         track_id = self.state.current_track_id()
-        self.state.db.save_lyrics(track_id, self.lyrics_editor.toPlainText())
+        text = self.lyrics_editor.toPlainText()
+        self.state.db.save_lyrics(track_id, text)
+        self._load_synced_view(text)
         self.save_btn.setText("Saved!")
         QTimer.singleShot(1200, lambda: self.save_btn.setText("Save Lyrics"))
 
@@ -239,11 +268,74 @@ class LyricsView(QWidget):
         self.fetch_worker.start()
 
     def _on_lyrics_fetched(self, lyrics_text: str, status: str):
-        # Verify the user is still on the same track before updating the editor
         if lyrics_text and self.fetch_worker.track_id == self.state.current_track_id():
             self.lyrics_editor.setPlainText(lyrics_text)
             self.state.db.save_lyrics(self.fetch_worker.track_id, lyrics_text)
+            self._load_synced_view(lyrics_text)
 
         self.fetch_btn.setEnabled(True)
         self.fetch_btn.setText(status)
         QTimer.singleShot(1500, lambda: self.fetch_btn.setText("Fetch .lrc"))
+
+    def _toggle_lyrics_mode(self):
+        if self.lyrics_stack.currentIndex() == 0:
+            self.lyrics_stack.setCurrentIndex(1)
+            self.mode_btn.setText("Sync")
+        else:
+            self._load_synced_view(self.lyrics_editor.toPlainText())
+            self.lyrics_stack.setCurrentIndex(0)
+            self.mode_btn.setText("Edit")
+
+    def _load_synced_view(self, raw_text: str):
+        self.synced_list.clear()
+        self.current_lyric_idx = -1
+        self.parsed_lyrics = parse_lrc(raw_text)
+
+        base_font = QFont()
+        base_font.setPointSize(10)
+
+        if self.parsed_lyrics:
+            lines_to_show = [text for _ts, text in self.parsed_lyrics]
+        elif raw_text.strip():
+            # Plain lyrics without timestamps: display lines without highlighting
+            lines_to_show = [line for line in raw_text.splitlines()]
+        else:
+            lines_to_show = ["No lyrics yet. Click 'Fetch .lrc' or 'Edit'."]
+
+        for text in lines_to_show:
+            item = QListWidgetItem(text)
+            item.setTextAlignment(Qt.AlignCenter)
+            item.setFont(base_font)
+            item.setForeground(QColor("#757575"))
+            self.synced_list.addItem(item)
+
+    def _on_time_changed(self, current_time: float):
+        # Skip highlighting if there are no .lrc timestamps or user is editing
+        if not self.parsed_lyrics or self.lyrics_stack.currentIndex() != 0:
+            return
+
+        active_idx = get_active_line_index(self.parsed_lyrics, current_time)
+        if active_idx == self.current_lyric_idx or active_idx < 0:
+            return
+
+        # Reset previous highlighted line
+        if 0 <= self.current_lyric_idx < self.synced_list.count():
+            prev_item = self.synced_list.item(self.current_lyric_idx)
+            prev_font = prev_item.font()
+            prev_font.setBold(False)
+            prev_font.setPointSize(10)
+            prev_item.setFont(prev_font)
+            prev_item.setForeground(QColor("#757575"))
+            prev_item.setBackground(QColor(Qt.transparent))
+
+        # Highlight new active line and center it smoothly
+        active_item = self.synced_list.item(active_idx)
+        active_font = active_item.font()
+        active_font.setBold(True)
+        active_font.setPointSize(11)
+        active_item.setFont(active_font)
+        active_item.setForeground(QColor("#880E4F"))
+        active_item.setBackground(QColor("#FCE4EC"))
+        self.synced_list.scrollToItem(active_item, QAbstractItemView.PositionAtCenter)
+
+        self.current_lyric_idx = active_idx
