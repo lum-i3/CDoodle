@@ -1,1 +1,11 @@
-libmpv-2.dll
+# Windows native libraries
+*.dll
+
+# Local database and user media 
+data/*.db
+data/music/
+
+# Python environment and cache
+venv/
+__pycache__/
+*.pyc

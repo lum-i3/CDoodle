@@ -2,8 +2,14 @@ from pathlib import Path
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
+    QComboBox,
+    QCompleter,
+    QDialog,
+    QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QVBoxLayout,
@@ -90,6 +96,83 @@ class SpinningCD(QWidget):
         )
         painter.end()
 
+class EditMetadataDialog(QDialog):
+    """Compact dialog to edit track info with searchable album/artist dropdowns."""
+
+    def __init__(self, title: str, album: str, artist: str, albums: list, artists: list, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Edit Track Info")
+        self.setFixedWidth(380)
+        self.setStyleSheet(
+            "QDialog { background-color: #FFF9FB; }"
+            "QLabel { color: #880E4F; font-size: 13px; font-weight: bold; }"
+            "QLineEdit, QComboBox { background-color: #FFFFFF; color: #2B2B2B; font-size: 13px;"
+            " border: 1px solid #F48FB1; border-radius: 6px; padding: 5px; }"
+        )
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(12)
+
+        form = QFormLayout()
+        form.setSpacing(10)
+
+        self.title_input = QLineEdit(title)
+        self.album_input = self._make_searchable_combo(albums, album)
+        self.artist_input = self._make_searchable_combo(artists, artist)
+
+        form.addRow("Track:", self.title_input)
+        form.addRow("Album:", self.album_input)
+        form.addRow("Artist:", self.artist_input)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setFixedSize(84, 34)
+        cancel_btn.setStyleSheet(
+            "QPushButton { background-color: #F8BBD0; color: #880E4F; font-weight: bold;"
+            " border-radius: 8px; border: none; }"
+            "QPushButton:pressed { background-color: #F48FB1; }"
+        )
+        cancel_btn.clicked.connect(self.reject)
+
+        save_btn = QPushButton("Save")
+        save_btn.setFixedSize(84, 34)
+        save_btn.setStyleSheet(
+            "QPushButton { background-color: #AD1457; color: #FFFFFF; font-weight: bold;"
+            " border-radius: 8px; border: none; }"
+            "QPushButton:pressed { background-color: #880E4F; }"
+        )
+        save_btn.clicked.connect(self.accept)
+
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(save_btn)
+
+        layout.addLayout(form)
+        layout.addLayout(btn_row)
+
+    @staticmethod
+    def _make_searchable_combo(items: list, current_value: str) -> QComboBox:
+        """Create an editable QComboBox that filters existing entries as you type."""
+        combo = QComboBox()
+        combo.setEditable(True)
+        combo.setInsertPolicy(QComboBox.NoInsert)
+        combo.addItems(items)
+        combo.setEditText(current_value)
+
+        completer = QCompleter(items, combo)
+        completer.setCaseSensitivity(Qt.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchContains)
+        combo.setCompleter(completer)
+        return combo
+
+    def values(self) -> tuple:
+        return (
+            self.title_input.text(),
+            self.album_input.currentText(),
+            self.artist_input.currentText(),
+        )
 
 class PlayerView(QWidget):
     """Screen 1 (Star): Main CD player with playback controls and navigation."""
@@ -139,6 +222,20 @@ class PlayerView(QWidget):
         self.album_label.setStyleSheet(
             "font-size: 14px; color: #AD1457; border: none;"
         )
+        
+        title_row = QHBoxLayout()
+        title_row.setSpacing(8)
+        title_row.addWidget(self.song_label, stretch=1)
+
+        self.edit_info_btn = QPushButton("Edit")
+        self.edit_info_btn.setFixedSize(52, 26)
+        self.edit_info_btn.setStyleSheet(
+            "QPushButton { background-color: #F8BBD0; color: #880E4F; font-size: 11px;"
+            " font-weight: bold; border-radius: 6px; border: none; }"
+            "QPushButton:pressed { background-color: #F48FB1; }"
+        )
+        self.edit_info_btn.clicked.connect(self._on_edit_metadata)
+        title_row.addWidget(self.edit_info_btn)
 
         # Visual progress bar (mocked at 35% until audio engine is connected)
         self.progress = QProgressBar()
@@ -168,6 +265,16 @@ class PlayerView(QWidget):
         self.play_btn = QPushButton("Pause")
         next_btn = QPushButton("Next")
 
+        self.cd_btn = QPushButton("Load CD")
+        self.cd_btn.setFixedSize(82, 44)
+        self.cd_btn.setStyleSheet(
+            "QPushButton { background-color: #AD1457; color: #FFFFFF; font-size: 13px;"
+            " font-weight: bold; border-radius: 10px; border: none; }"
+            "QPushButton:pressed { background-color: #880E4F; }"
+        )
+        self.cd_btn.clicked.connect(self._on_load_cd)
+        ctrl_layout.addWidget(self.cd_btn)
+
         for btn in (prev_btn, self.play_btn, next_btn):
             btn.setFixedSize(90, 44)
             btn.setStyleSheet(ctrl_style)
@@ -183,7 +290,7 @@ class PlayerView(QWidget):
         ctrl_layout.addWidget(next_btn)
         ctrl_layout.addStretch()
 
-        card_layout.addWidget(self.song_label)
+        card_layout.addLayout(title_row)
         card_layout.addWidget(self.album_label)
         card_layout.addSpacing(8)
         card_layout.addWidget(self.progress)
@@ -238,3 +345,32 @@ class PlayerView(QWidget):
     def _on_playback_changed(self, is_playing: bool):
         self.cd_widget.set_playing(is_playing)
         self.play_btn.setText("Pause" if is_playing else "Play")
+
+    def _on_load_cd(self):
+        if self.state.is_cd_mode():
+            self.state.load_local_files()
+            self.cd_btn.setText("Load CD")
+            return
+
+        loaded, warning_msg = self.state.load_cd()
+        if loaded:
+            self.cd_btn.setText("Local")
+            if warning_msg:
+                QMessageBox.warning(self, "CD Metadata Unavailable", warning_msg)
+        else:
+            self.cd_btn.setText("No CD")
+            QTimer.singleShot(1500, lambda: self.cd_btn.setText("Load CD"))
+
+    def _on_edit_metadata(self):
+        track = self.state.current_track_info()
+        dialog = EditMetadataDialog(
+            title=track["title"],
+            album=track["album"],
+            artist=track.get("artist", "Unknown Artist"),
+            albums=self.state.db.get_all_albums(),
+            artists=self.state.db.get_all_artists(),
+            parent=self,
+        )
+        if dialog.exec_() == QDialog.Accepted:
+            new_title, new_album, new_artist = dialog.values()
+            self.state.update_current_track_metadata(new_title, new_album, new_artist)
