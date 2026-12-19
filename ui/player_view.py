@@ -1,6 +1,8 @@
 from pathlib import Path
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QPainter, QPen, QPixmap
+from PyQt5.QtGui import QColor, QPainter, QIcon, QPixmap
+from core.theme_manager import PhotoFrame, ThemedView
+from core.skin_config import SKIN_CUSTOM_PHOTOS, SKIN_CUSTOM_TEXTS
 from PyQt5.QtWidgets import (
     QComboBox,
     QCompleter,
@@ -17,57 +19,56 @@ from PyQt5.QtWidgets import (
 )
 
 ASSETS_DIR = Path("assets")
-DEFAULT_CD_IMG = ASSETS_DIR / "cd_default.png"
-
+DEFAULT_CD_IMG = ASSETS_DIR / "discopanic.png"
 
 class SpinningCD(QWidget):
     """Custom widget that rotates a CD image smoothly around its center."""
 
-    def __init__(self, size: int = 260, parent=None):
+    def __init__(self, size: int = 297, theme_manager=None, parent=None):
         super().__init__(parent)
-        self.cd_size = size
         self.setFixedSize(size, size)
-
+        self.theme = theme_manager
         self.angle = 0.0
         self.is_playing = True
-        self.cd_pixmap = self._load_cd_pixmap()
+        self.cd_pixmap = self._load_cd_pixmap(size)
+
+        if self.theme is not None:
+            self.theme.skin_changed.connect(lambda _: self._reload_cd(size))
 
         # QTimer triggers _rotate_step every 40 ms (~25 FPS, light on Raspberry Pi CPU)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._rotate_step)
         self.timer.start(40)
 
-    def _load_cd_pixmap(self) -> QPixmap:
-        """Load assets/cd_default.png or draw a fallback CD if not found yet."""
-        if DEFAULT_CD_IMG.exists():
-            pix = QPixmap(str(DEFAULT_CD_IMG))
-            if not pix.isNull():
-                return pix.scaled(
-                    self.cd_size, self.cd_size, Qt.KeepAspectRatio, Qt.SmoothTransformation
-                )
+    def _reload_cd(self, size: int):
+        self.cd_pixmap = self._load_cd_pixmap(size)
+        self.update()
+
+    def _load_cd_pixmap(self, size: int) -> QPixmap:
+        if self.theme is not None:
+            skin_cd = self.theme.get_pixmap("discopanic.png")
+            if not skin_cd.isNull():
+                return skin_cd.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        # Fallback disc drawn with QPainter if cd_default.png is missing
 
         # Fallback CD drawn with QPainter so you can test right away
-        pix = QPixmap(self.cd_size, self.cd_size)
+        pix = QPixmap(size, size)
         pix.fill(Qt.transparent)
-        p = QPainter(pix)
-        p.setRenderHint(QPainter.Antialiasing)
-
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.Antialiasing)
+        
         # Outer disc
-        p.setBrush(QColor("#AD1457"))
-        p.setPen(QPen(QColor("#880E4F"), 4))
-        p.drawEllipse(6, 6, self.cd_size - 12, self.cd_size - 12)
-
+        painter.setBrush(QColor("#AD1457"))
+        
         # Visual reference line so you can clearly see the rotation
-        p.setPen(QPen(QColor("#F8BBD0"), 5))
-        p.drawLine(self.cd_size // 2, 16, self.cd_size // 2, self.cd_size // 2 - 35)
-
+        painter.setPen(Qt.NoPen)
+        painter.drawEllipse(0, 0, size, size)
+        
         # Center hole
-        hole = 60
-        offset = (self.cd_size - hole) // 2
-        p.setBrush(QColor("#ECEFF1"))
-        p.setPen(QPen(QColor("#B0BEC5"), 4))
-        p.drawEllipse(offset, offset, hole, hole)
-        p.end()
+        hole = size // 4
+        painter.setBrush(QColor("#FFF9FB"))
+        painter.drawEllipse((size - hole) // 2, (size - hole) // 2, hole, hole)
+        painter.end()
         return pix
 
     def _rotate_step(self):
@@ -174,166 +175,111 @@ class EditMetadataDialog(QDialog):
             self.artist_input.currentText(),
         )
 
-class PlayerView(QWidget):
-    """Screen 1 (Star): Main CD player with playback controls and navigation."""
-
-    # Emits target view index (0=Skins, 2=Lyrics, 3=Draw)
+class PlayerView(ThemedView):
     navigate_requested = pyqtSignal(int)
 
-    def __init__(self, state_manager, parent=None):
-        super().__init__(parent)
+    def __init__(self, state_manager, theme_manager, parent=None):
+        super().__init__(theme_manager, "Pantalla_1_Player.png", fallback_color="#C5CAE9", parent=parent)
         self.state = state_manager
-        self.setStyleSheet("background-color: #C5CAE9;")
 
-        main_layout = QHBoxLayout(self)
-        main_layout.setContentsMargins(24, 24, 24, 24)
-        main_layout.setSpacing(24)
+        # 1. Spinning CD centered inside the grey tray
+        self.cd_widget = SpinningCD(size=316, theme_manager=self.theme, parent=self)
+        self.cd_widget.move(-71, 67)
 
-        # Left panel: CD tray container
-        cd_container = QWidget()
-        cd_container.setFixedWidth(300)
-        cd_container.setStyleSheet(
-            "background-color: #ECEFF1; border: 2px solid #CFD8DC; border-radius: 20px;"
+        # 2. User-replaceable photos
+        self.photo_tall = PhotoFrame(self.theme, SKIN_CUSTOM_PHOTOS["tall"], border_px=0, parent=self)
+        self.photo_tall.setGeometry(668, 28, 110, 182)
+
+        self.photo_square = PhotoFrame(self.theme, SKIN_CUSTOM_PHOTOS["square"], border_px=0, parent=self)
+        self.photo_square.setGeometry(330, 292, 156, 156)
+
+        self.photo_wide = PhotoFrame(self.theme, SKIN_CUSTOM_PHOTOS["wide"], border_px=0, parent=self)
+        self.photo_wide.setGeometry(558, 236, 170, 124)
+
+        # 3. Editable note text on the yellow sticky note
+        self.note_label = QLabel(SKIN_CUSTOM_TEXTS["player_note"], self)
+        self.note_label.setGeometry(374, 206, 148, 86)
+        self.note_label.setAlignment(Qt.AlignCenter)
+        self.note_label.setStyleSheet(
+            "background-color: transparent; color: #5D4037;"
+            " font-size: 18px; font-weight: bold;"
         )
-        cd_layout = QVBoxLayout(cd_container)
-        cd_layout.setAlignment(Qt.AlignCenter)
 
-        self.cd_widget = SpinningCD(size=250)
-        cd_layout.addWidget(self.cd_widget)
-
-        # Right panel: Pink playback card + Green navigation bar
-        right_layout = QVBoxLayout()
-        right_layout.setSpacing(20)
-
-        # Pink playback card
-        player_card = QWidget()
-        player_card.setStyleSheet(
-            "background-color: #FCE4EC; border: 2px solid #F48FB1; border-radius: 18px;"
-        )
-        card_layout = QVBoxLayout(player_card)
-        card_layout.setContentsMargins(20, 20, 20, 20)
-        card_layout.setSpacing(12)
-
-        self.song_label = QLabel()
+        # 4. Track info, edit button, and progress bar inside the pink card
+        self.song_label = QLabel(self)
+        self.song_label.setGeometry(320, 64, 282, 30)
         self.song_label.setStyleSheet(
-            "font-size: 22px; font-weight: bold; color: #880E4F; border: none;"
+            "background-color: transparent; font-size: 20px; font-weight: bold; color: #5D2A42;"
         )
-        self.album_label = QLabel()
+
+        self.album_label = QLabel(self)
+        self.album_label.setGeometry(320, 94, 282, 20)
         self.album_label.setStyleSheet(
-            "font-size: 14px; color: #AD1457; border: none;"
+            "background-color: transparent; font-size: 12px; color: #8E4A65;"
         )
-        
-        title_row = QHBoxLayout()
-        title_row.setSpacing(8)
-        title_row.addWidget(self.song_label, stretch=1)
 
-        self.edit_info_btn = QPushButton("Edit")
-        self.edit_info_btn.setFixedSize(52, 26)
-        self.edit_info_btn.setStyleSheet(
-            "QPushButton { background-color: #F8BBD0; color: #880E4F; font-size: 11px;"
-            " font-weight: bold; border-radius: 6px; border: none; }"
-            "QPushButton:pressed { background-color: #F48FB1; }"
-        )
+        self.edit_info_btn = QPushButton(self)
+        self.edit_info_btn.setGeometry(612, 64, 28, 28)
         self.edit_info_btn.clicked.connect(self._on_edit_metadata)
-        title_row.addWidget(self.edit_info_btn)
+        self.theme.apply_button_icon(self.edit_info_btn, "editar_cancion.png", "Edit", icon_size=(22, 22))
 
-        # Visual progress bar (mocked at 35% until audio engine is connected)
-        self.progress = QProgressBar()
+        self.progress = QProgressBar(self)
+        self.progress.setGeometry(320, 122, 316, 8)
         self.progress.setRange(0, 100)
-        self.progress.setValue(0)
         self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(10)
         self.progress.setStyleSheet(
-            "QProgressBar { background-color: #FFFFFF; border-radius: 5px; border: none; }"
-            "QProgressBar::chunk { background-color: #F06292; border-radius: 5px; }"
-        )
-        self.state.progress_changed.connect(self.progress.setValue)
-
-
-
-        # Playback buttons (Prev, Play/Pause, Next)
-        ctrl_layout = QHBoxLayout()
-        ctrl_layout.setSpacing(14)
-
-        ctrl_style = (
-            "QPushButton { background-color: #F48FB1; color: #FFFFFF; font-size: 16px;"
-            " font-weight: bold; border-radius: 10px; border: none; }"
-            "QPushButton:pressed { background-color: #EC407A; }"
+            "QProgressBar { background-color: #FFFFFF; border-radius: 4px; border: none; }"
+            "QProgressBar::chunk { background-color: #E07A9F; border-radius: 4px; }"
         )
 
-        prev_btn = QPushButton("Prev")
-        self.play_btn = QPushButton("Pause")
-        next_btn = QPushButton("Next")
-
-        self.cd_btn = QPushButton("Load CD")
-        self.cd_btn.setFixedSize(82, 44)
-        self.cd_btn.setStyleSheet(
-            "QPushButton { background-color: #AD1457; color: #FFFFFF; font-size: 13px;"
-            " font-weight: bold; border-radius: 10px; border: none; }"
-            "QPushButton:pressed { background-color: #880E4F; }"
-        )
+        # 5. Playback controls (matched visual size across all 4 icons)
+        self.cd_btn = QPushButton(self)
+        self.cd_btn.setGeometry(402, 140, 36, 36)
         self.cd_btn.clicked.connect(self._on_load_cd)
-        ctrl_layout.addWidget(self.cd_btn)
+        self.theme.apply_button_icon(self.cd_btn, "cd.png", "CD", icon_size=(34, 34))
 
-        for btn in (prev_btn, self.play_btn, next_btn):
-            btn.setFixedSize(90, 44)
-            btn.setStyleSheet(ctrl_style)
-
-        # Connected to shared StateManager
+        prev_btn = QPushButton(self)
+        prev_btn.setGeometry(450, 140, 36, 36)
         prev_btn.clicked.connect(self.state.prev_track)
+        self.theme.apply_button_icon(prev_btn, "anterior.png", "<<", icon_size=(34, 34))
+
+        self.play_btn = QPushButton(self)
+        self.play_btn.setGeometry(498, 140, 36, 36)
         self.play_btn.clicked.connect(self.state.toggle_play)
+        self.theme.apply_button_icon(self.play_btn, "pausa.png", "||", icon_size=(34, 34))
+
+        next_btn = QPushButton(self)
+        next_btn.setGeometry(546, 140, 36, 36)
         next_btn.clicked.connect(self.state.next_track)
+        self.theme.apply_button_icon(next_btn, "siguiente.png", ">>", icon_size=(34, 34))
 
-        ctrl_layout.addStretch()
-        ctrl_layout.addWidget(prev_btn)
-        ctrl_layout.addWidget(self.play_btn)
-        ctrl_layout.addWidget(next_btn)
-        ctrl_layout.addStretch()
-
-        card_layout.addLayout(title_row)
-        card_layout.addWidget(self.album_label)
-        card_layout.addSpacing(8)
-        card_layout.addWidget(self.progress)
-        card_layout.addSpacing(12)
-        card_layout.addLayout(ctrl_layout)
-
-        # Green navigation bar (Home / Skins, Notes / Lyrics, Pencil / Draw)
-        nav_card = QWidget()
-        nav_card.setFixedHeight(74)
-        nav_card.setStyleSheet(
-            "background-color: #DCEDC8; border: 2px solid #AED581; border-radius: 16px;"
-        )
-        nav_layout = QHBoxLayout(nav_card)
-        nav_layout.setContentsMargins(16, 10, 16, 10)
-        nav_layout.setSpacing(14)
-
-        nav_style = (
-            "QPushButton { background-color: #AED581; color: #33691E; font-size: 14px;"
-            " font-weight: bold; border-radius: 10px; border: none; }"
-            "QPushButton:pressed { background-color: #9CCC65; }"
-        )
-
-        nav_items = [("Home (Skins)", 0), ("Lyrics", 2), ("Draw", 3)]
-        for label, target_idx in nav_items:
-            btn = QPushButton(label)
-            btn.setFixedHeight(46)
-            btn.setStyleSheet(nav_style)
+        # 6. Green navigation bar (Home / Skins, Draw, Lyrics)
+        nav_items = [
+            (572, "botoncasa.png", "Home", 0),
+            (634, "botoncrayon.png", "Draw", 3),
+            (696, "botonlyrics.png", "Lyrics", 2),
+        ]
+        for x_pos, icon_file, fallback, target_idx in nav_items:
+            btn = QPushButton(self)
+            btn.setGeometry(x_pos, 386, 60, 60)
             btn.clicked.connect(lambda _, idx=target_idx: self.navigate_requested.emit(idx))
-            nav_layout.addWidget(btn)
+            self.theme.apply_button_icon(btn, icon_file, fallback, icon_size=(54, 54))
 
-        right_layout.addStretch()
-        right_layout.addWidget(player_card)
-        right_layout.addStretch()
-        right_layout.addWidget(nav_card)
-
-        main_layout.addWidget(cd_container)
-        main_layout.addLayout(right_layout)
+        # 7. Optional stickers/tape overlay rendered on top without blocking clicks
+        self.stickers_overlay = QLabel(self)
+        self.stickers_overlay.setGeometry(0, 0, 800, 480)
+        self.stickers_overlay.setStyleSheet("background-color: transparent;")
+        self.stickers_overlay.setAttribute(Qt.WA_TransparentForMouseEvents)
+        overlay_pix = self.theme.get_pixmap("overlays/Pantalla_1_overlay.png")
+        if not overlay_pix.isNull():
+            self.stickers_overlay.setPixmap(overlay_pix)
+            self.stickers_overlay.setScaledContents(True)
 
         # Subscribe to shared state signals
         self.state.track_changed.connect(self._on_track_changed)
         self.state.playback_changed.connect(self._on_playback_changed)
+        self.state.progress_changed.connect(self.progress.setValue)
 
-        # Initialize UI with current state
         title, album = self.state.current_track()
         self._on_track_changed(title, album)
         self._on_playback_changed(self.state.is_playing)
@@ -344,22 +290,28 @@ class PlayerView(QWidget):
 
     def _on_playback_changed(self, is_playing: bool):
         self.cd_widget.set_playing(is_playing)
-        self.play_btn.setText("Pause" if is_playing else "Play")
+        icon_name = "pausa.png" if is_playing else "play.png"
+        fallback = "||" if is_playing else ">"
+        self.theme.apply_button_icon(self.play_btn, icon_name, fallback, icon_size=(34, 34))
 
     def _on_load_cd(self):
         if self.state.is_cd_mode():
             self.state.load_local_files()
-            self.cd_btn.setText("Load CD")
+            self.theme.apply_button_icon(self.cd_btn, "cd.png", "CD", icon_size=(34, 34))
             return
 
         loaded, warning_msg = self.state.load_cd()
         if loaded:
-            self.cd_btn.setText("Local")
+            self.theme.apply_button_icon(self.cd_btn, "usb.png", "Local", icon_size=(34, 34))
             if warning_msg:
                 QMessageBox.warning(self, "CD Metadata Unavailable", warning_msg)
         else:
+            self.cd_btn.setIcon(QIcon())
             self.cd_btn.setText("No CD")
-            QTimer.singleShot(1500, lambda: self.cd_btn.setText("Load CD"))
+            QTimer.singleShot(
+                1500,
+                lambda: self.theme.apply_button_icon(self.cd_btn, "cd.png", "CD", icon_size=(34, 34)),
+            )
 
     def _on_edit_metadata(self):
         track = self.state.current_track_info()

@@ -11,6 +11,7 @@ from PyQt5.QtWidgets import (
     QWidget,
 )
 from ui.player_view import SpinningCD
+from core.theme_manager import ThemedView
 
 DRAWINGS_DIR = Path("data") / "drawings"
 DRAWINGS_DIR.mkdir(parents=True, exist_ok=True)
@@ -203,16 +204,15 @@ class DrawingCanvas(QWidget):
         painter.end()
 
 
-class DrawView(QWidget):
+class DrawView(ThemedView):
     """Screen 3: Compact drawing view with spinning CD and playback controls."""
 
     navigate_requested = pyqtSignal(int)
 
-    def __init__(self, state_manager, drawing_model: DrawingModel, parent=None):
-        super().__init__(parent)
+    def __init__(self, state_manager, drawing_model: DrawingModel, theme_manager, parent=None):
+        super().__init__(theme_manager, "draw_bg.png", fallback_color="#C5CAE9", parent=parent)
         self.state = state_manager
         self.model = drawing_model
-        self.setStyleSheet("background-color: #C5CAE9;")
 
         main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(20, 18, 20, 18)
@@ -226,7 +226,7 @@ class DrawView(QWidget):
         )
         cd_layout = QVBoxLayout(cd_container)
         cd_layout.setAlignment(Qt.AlignCenter)
-        self.cd_widget = SpinningCD(size=220)
+        self.cd_widget = SpinningCD(size=220, theme_manager=self.theme)
         cd_layout.addWidget(self.cd_widget)
 
         # Right panel: Pink playback card + Yellow canvas + Tools & Nav
@@ -382,11 +382,11 @@ class DrawView(QWidget):
         main_layout.addWidget(cd_container)
         main_layout.addLayout(right_layout)
 
-       # Subscribe to shared state and tool updates
+        # Subscribe to shared state and tool updates
         self.state.track_changed.connect(self._on_track_changed)
         self.state.playback_changed.connect(self._on_playback_changed)
         self.state.progress_changed.connect(self.progress.setValue)
-        self.model.tool_updated.connect(self._sync_tool_ui)        
+        self.model.tool_updated.connect(self._sync_tool_ui)
 
         title, album = self.state.current_track()
         self._on_track_changed(title, album)
@@ -409,16 +409,15 @@ class DrawView(QWidget):
             QTimer.singleShot(1200, lambda: self.save_btn.setText("Save"))
 
 
-class DrawExpandedView(QWidget):
+class DrawExpandedView(ThemedView):
     """Screen 3.1: Large drawing canvas with extended palette and background controls."""
 
     navigate_requested = pyqtSignal(int)
 
-    def __init__(self, state_manager, drawing_model: DrawingModel, parent=None):
-        super().__init__(parent)
+    def __init__(self, state_manager, drawing_model: DrawingModel, theme_manager, parent=None):
+        super().__init__(theme_manager, "draw_expanded_bg.png", fallback_color="#C5CAE9", parent=parent)
         self.state = state_manager
         self.model = drawing_model
-        self.setStyleSheet("background-color: #C5CAE9;")
 
         main_layout = QVBoxLayout(self)
         main_layout.setContentsMargins(18, 16, 18, 14)

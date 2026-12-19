@@ -15,17 +15,17 @@ from PyQt5.QtWidgets import (
 )
 from ui.player_view import SpinningCD
 from core.lyrics_fetcher import LyricsFetchWorker, get_active_line_index, parse_lrc
+from core.theme_manager import ThemedView
 
-class LyricsView(QWidget):
+class LyricsView(ThemedView):
     """Screen 2: Spinning CD, playback controls, and editable lyrics per track."""
 
     # Emits target view index (0=Skins, 1=Player, 3=Draw)
     navigate_requested = pyqtSignal(int)
 
-    def __init__(self, state_manager, parent=None):
-        super().__init__(parent)
+    def __init__(self, state_manager, theme_manager, parent=None):
+        super().__init__(theme_manager, "lyrics_bg.png", fallback_color="#C5CAE9", parent=parent)
         self.state = state_manager
-        self.setStyleSheet("background-color: #C5CAE9;")
 
         main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(20, 20, 20, 20)
@@ -40,7 +40,7 @@ class LyricsView(QWidget):
         cd_layout = QVBoxLayout(cd_container)
         cd_layout.setAlignment(Qt.AlignCenter)
 
-        self.cd_widget = SpinningCD(size=240)
+        self.cd_widget = SpinningCD(size=240, theme_manager=self.theme)
         cd_layout.addWidget(self.cd_widget)
 
         # Right panel: Compact playback card + Editable lyrics + Navigation bar
