@@ -82,12 +82,16 @@ class _WindowsCDPlayer:
 
     def seek_to_percent(self, percent: float):
         """Jump to a percentage (0-100) within the current CD track using TMSF."""
-        if not self.current_track:
+        if not self.is_open or not self.current_track:
             return
+
+        self._send("set cdplayer time format tmsf")
         length_str = self._send(f"status cdplayer length track {self.current_track}")
         parts = length_str.split(":")
         if len(parts) < 2:
+            print(f"[WindowsCD] Could not parse track length: '{length_str}'")
             return
+
         try:
             mins = int(parts[0])
             secs = int(parts[1])
@@ -99,7 +103,7 @@ class _WindowsCDPlayer:
         if total_frames <= 0:
             return
 
-        clamped = max(0.0, min(99.5, percent))
+        clamped = max(0.0, min(99.0, percent))
         target_frames = int(total_frames * (clamped / 100.0))
         t_frames = target_frames % 75
         total_secs = target_frames // 75
@@ -263,7 +267,7 @@ class AudioEngine:
         """Seek playback to a percentage between 0 and 100."""
         clamped = max(0.0, min(100.0, float(percent)))
 
-        if self.win_cd is not None and getattr(self, "using_win_cd", False):
+        if self._use_win_cd():
             self.win_cd.seek_to_percent(clamped)
             return
 
@@ -271,11 +275,10 @@ class AudioEngine:
             return
 
         try:
-            # Handle Linux physical CD chapter bounds if active
-            if hasattr(self, "_get_chapter_bounds") and getattr(self, "using_cdda", False):
-                start, end = self._get_chapter_bounds()
-                if end > start:
-                    target = start + (end - start) * (clamped / 100.0)
+            if self.is_cd_mode:
+                start, dur = self._get_chapter_bounds()
+                if dur > 0:
+                    target = start + dur * (clamped / 100.0)
                     self.player.seek(target, reference="absolute")
                     return
 
