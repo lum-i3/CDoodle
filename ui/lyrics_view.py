@@ -31,6 +31,8 @@ class LyricsView(ThemedView):
         # 1. Spinning CD in the exact same position as PlayerView
         self.cd_widget = SpinningCD(size=316, theme_manager=self.theme, parent=self)
         self.cd_widget.move(-71, 67)
+        self.state.cover_changed.connect(self.cd_widget.set_cover)
+        self.cd_widget.set_cover(self.state.current_cover_path())
 
         # 2. Top pink card: track title, album, playback controls, and progress bar
         self.song_label = QLabel(self)

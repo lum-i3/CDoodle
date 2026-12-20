@@ -1,6 +1,6 @@
 from pathlib import Path
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QPainter, QIcon, QPixmap
+from PyQt5.QtGui import QColor, QIcon, QPainter, QPainterPath, QPixmap
 from core.theme_manager import PhotoFrame, ThemedView, ClickableProgressBar
 from core.skin_config import SKIN_CUSTOM_PHOTOS, SKIN_CUSTOM_TEXTS
 from PyQt5.QtWidgets import (
@@ -15,30 +15,100 @@ from PyQt5.QtWidgets import (
     QPushButton,
     QVBoxLayout,
     QWidget,
+    QFileDialog,
 )
 
 ASSETS_DIR = Path("assets")
-DEFAULT_CD_IMG = ASSETS_DIR / "discopanic.png"
+DEFAULT_CD_CANDIDATES = [
+    Path("assets") / "disco_logo_temporal.png",
+    Path("assets") / "skins" / "bedroom" / "disco_logo_temporal.png",
+    Path("assets") / "discologo.png",
+]
+
 
 class SpinningCD(QWidget):
-    """Custom widget that rotates a CD image smoothly around its center."""
+    """Custom widget that rotates the album cover as a circular CD (or default disc)."""
 
     def __init__(self, size: int = 297, theme_manager=None, parent=None):
         super().__init__(parent)
         self.setFixedSize(size, size)
+        self.cd_size = size
         self.theme = theme_manager
         self.angle = 0.0
         self.is_playing = True
-        self.cd_pixmap = self._load_cd_pixmap(size)
+        self.cover_path = ""
+        self.cd_pixmap = self._build_cd_pixmap("")
 
-        if self.theme is not None:
-            self.theme.skin_changed.connect(lambda _: self._reload_cd(size))
-
-        # QTimer triggers _rotate_step every 40 ms (~25 FPS, light on Raspberry Pi CPU)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._rotate_step)
         self.timer.start(40)
 
+    def set_cover(self, cover_path: str):
+        """Update the spinning disc image with a new album cover (or fallback if empty)."""
+        self.cover_path = cover_path or ""
+        self.cd_pixmap = self._build_cd_pixmap(self.cover_path)
+        self.update()
+
+    def _build_cd_pixmap(self, cover_path: str) -> QPixmap:
+        size = self.cd_size
+
+        # 1. If an album cover exists, crop it into a circular CD with a center hole
+        if cover_path and Path(cover_path).exists():
+            raw = QPixmap(cover_path)
+            if not raw.isNull():
+                scaled = raw.scaled(size, size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                crop_x = (scaled.width() - size) // 2
+                crop_y = (scaled.height() - size) // 2
+                square = scaled.copy(crop_x, crop_y, size, size)
+
+                disc = QPixmap(size, size)
+                disc.fill(Qt.transparent)
+                painter = QPainter(disc)
+                painter.setRenderHint(QPainter.Antialiasing)
+                painter.setRenderHint(QPainter.SmoothPixmapTransform)
+
+                # Circular outer mask
+                outer_path = QPainterPath()
+                outer_path.addEllipse(0, 0, size, size)
+                painter.setClipPath(outer_path)
+                painter.drawPixmap(0, 0, square)
+
+                # Inner translucent ring + transparent center hole
+                ring = int(size * 0.30)
+                hole = int(size * 0.20)
+                painter.setClipping(False)
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(255, 255, 255, 130))
+                painter.drawEllipse((size - ring) // 2, (size - ring) // 2, ring, ring)
+
+                painter.setCompositionMode(QPainter.CompositionMode_Clear)
+                painter.drawEllipse((size - hole) // 2, (size - hole) // 2, hole, hole)
+                painter.end()
+                return disc
+
+        # 2. Fallback to disco_logo_temporal.png
+        for candidate in DEFAULT_CD_CANDIDATES:
+            if candidate.exists():
+                fallback = QPixmap(str(candidate))
+                if not fallback.isNull():
+                    return fallback.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+        print(f"[SpinningCD] Default disc not found. Checked: {[str(p) for p in DEFAULT_CD_CANDIDATES]}")
+
+        # 3. Last-resort painted disc
+        pix = QPixmap(size, size)
+        pix.fill(Qt.transparent)
+        painter = QPainter(pix)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setBrush(QColor("#AD1457"))
+        painter.setPen(Qt.NoPen)
+        painter.drawEllipse(0, 0, size, size)
+        hole = size // 4
+        painter.setBrush(QColor("#FFF9FB"))
+        painter.drawEllipse((size - hole) // 2, (size - hole) // 2, hole, hole)
+        painter.end()
+        return pix
+    
     def _reload_cd(self, size: int):
         self.cd_pixmap = self._load_cd_pixmap(size)
         self.update()
@@ -125,6 +195,19 @@ class EditMetadataDialog(QDialog):
         form.addRow("Album:", self.album_input)
         form.addRow("Artist:", self.artist_input)
 
+        self.selected_cover_path = ""
+
+        self.cover_btn = QPushButton("Choose Cover Image...")
+        self.cover_btn.setFixedHeight(32)
+        self.cover_btn.setStyleSheet(
+            "QPushButton { background-color: #FCE4EC; color: #880E4F; font-weight: bold;"
+            " border: 1px solid #F48FB1; border-radius: 6px; padding: 4px 10px; }"
+            "QPushButton:pressed { background-color: #F8BBD0; }"
+        )
+        self.cover_btn.clicked.connect(self._pick_cover)
+        form.addRow("Cover:", self.cover_btn)
+
+
         btn_row = QHBoxLayout()
         btn_row.addStretch()
 
@@ -174,6 +257,25 @@ class EditMetadataDialog(QDialog):
             self.artist_input.currentText(),
         )
 
+    def _pick_cover(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Album Cover",
+            "",
+            "Images (*.png *.jpg *.jpeg *.webp)",
+        )
+        if file_path:
+            self.selected_cover_path = file_path
+            self.cover_btn.setText(Path(file_path).name)
+
+    def values(self) -> tuple:
+        return (
+            self.title_input.text(),
+            self.album_input.currentText(),
+            self.artist_input.currentText(),
+            self.selected_cover_path,
+        )
+
 class PlayerView(ThemedView):
     navigate_requested = pyqtSignal(int)
 
@@ -184,6 +286,8 @@ class PlayerView(ThemedView):
         # 1. Spinning CD centered inside the grey tray
         self.cd_widget = SpinningCD(size=316, theme_manager=self.theme, parent=self)
         self.cd_widget.move(-71, 67)
+        self.state.cover_changed.connect(self.cd_widget.set_cover)
+        self.cd_widget.set_cover(self.state.current_cover_path())
 
         # 2. User-replaceable photos
         self.photo_tall = PhotoFrame(self.theme, SKIN_CUSTOM_PHOTOS["tall"], border_px=0, parent=self)
@@ -324,5 +428,7 @@ class PlayerView(ThemedView):
             parent=self,
         )
         if dialog.exec_() == QDialog.Accepted:
-            new_title, new_album, new_artist = dialog.values()
+            new_title, new_album, new_artist, new_cover = dialog.values()
             self.state.update_current_track_metadata(new_title, new_album, new_artist)
+            if new_cover:
+                self.state.set_current_album_cover(new_cover)

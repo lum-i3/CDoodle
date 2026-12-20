@@ -55,6 +55,11 @@ class DatabaseManager:
                 );
                 """
             )
+
+            # Inside _init_schema(self), after CREATE TABLE statements:
+            cols = [row["name"] for row in conn.execute("PRAGMA table_info(albums)").fetchall()]
+            if "cover_path" not in cols:
+                conn.execute("ALTER TABLE albums ADD COLUMN cover_path TEXT DEFAULT ''")
             # Safe migration: add file_path column to tracks if it does not exist yet
             try:
                 conn.execute("ALTER TABLE tracks ADD COLUMN file_path TEXT")
@@ -298,4 +303,19 @@ class DatabaseManager:
             conn.execute(
                 "UPDATE tracks SET titulo = ?, album_id = ? WHERE id = ?",
                 (new_title, new_album_id, track_id),
+            )
+
+    def get_album_cover(self, album_id: str) -> str:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT cover_path FROM albums WHERE id = ?",
+                (album_id,),
+            ).fetchone()
+            return (row["cover_path"] or "") if row else ""
+
+    def save_album_cover(self, album_id: str, cover_path: str):
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE albums SET cover_path = ? WHERE id = ?",
+                (cover_path, album_id),
             )

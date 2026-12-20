@@ -4,6 +4,8 @@ from core.audio_engine import AudioEngine
 from core.media_scanner import MediaScanner
 from data.db_manager import DatabaseManager
 from core.cd_reader import CDReader
+from core.cover_manager import extract_embedded_cover, save_manual_cover
+from core.cover_manager import CoverFetchWorker, extract_embedded_cover, save_manual_cover
 
 MUSIC_DIR = Path("data") / "music"
 RESTART_THRESHOLD_SEC = 3.0
@@ -15,6 +17,7 @@ class StateManager(QObject):
     playback_changed = pyqtSignal(bool)   # (is_playing)
     progress_changed = pyqtSignal(int)    # (0 to 100)
     time_changed = pyqtSignal(float)      # Current playback time in seconds
+    cover_changed = pyqtSignal(str)  # Path to album cover image, or "" for default disc
 
     def __init__(self, db_manager: DatabaseManager, parent=None):
         super().__init__(parent)
@@ -40,6 +43,9 @@ class StateManager(QObject):
         self.progress_timer = QTimer(self)
         self.progress_timer.timeout.connect(self._poll_progress)
         self.progress_timer.start(250)
+
+        self._cover_worker = None
+        self._attempted_cover_ids = set()
 
     def _register_tracks_in_db(self):
         for idx, track in enumerate(self.tracks, start=1):
@@ -123,6 +129,7 @@ class StateManager(QObject):
     def _load_and_play_current(self):
         title, album = self.current_track()
         self.track_changed.emit(title, album)
+        self.cover_changed.emit(self.current_cover_path())
         self.start_playback()
 
     def _poll_progress(self):
@@ -180,3 +187,61 @@ class StateManager(QObject):
         self.audio.seek_to_percent(percent)
         self.progress_changed.emit(percent)
         self.time_changed.emit(self.audio.get_time_pos())
+
+    def current_album_id(self) -> str:
+        track = self.current_track_info()
+        if track.get("source") == "cd":
+            return track.get("disc_id") or track["album"].lower()
+        return self.db.build_local_album_id(
+            track["album"], track.get("artist", "Unknown Artist")
+        )
+
+    def current_cover_path(self) -> str:
+        """Resolve cover path from SQLite cache, embedded tags, or background web fetch."""
+        album_id = self.current_album_id()
+        cached = self.db.get_album_cover(album_id)
+        if cached and Path(cached).exists():
+            return cached
+
+        track = self.current_track_info()
+        if track.get("path"):
+            extracted = extract_embedded_cover(track["path"], album_id)
+            if extracted:
+                self.db.save_album_cover(album_id, extracted)
+                return extracted
+
+        # Show temporary disc immediately while fetching cover in the background
+        self._fetch_cover_online_async(album_id, track)
+        return ""
+
+    def set_current_album_cover(self, source_image_path: str):
+        """Save a user-selected cover image for the current album and notify all views."""
+        album_id = self.current_album_id()
+        saved_path = save_manual_cover(source_image_path, album_id)
+        if saved_path:
+            self.db.save_album_cover(album_id, saved_path)
+            self.cover_changed.emit(saved_path)
+
+    def _fetch_cover_online_async(self, album_id: str, track: dict):
+        """Launch a background thread to fetch album cover art if not already attempted."""
+        if album_id in self._attempted_cover_ids:
+            return
+        if self._cover_worker is not None and self._cover_worker.isRunning():
+            return
+
+        self._attempted_cover_ids.add(album_id)
+        self._cover_worker = CoverFetchWorker(
+            album_id=album_id,
+            album=track.get("album", ""),
+            artist=track.get("artist", ""),
+            title=track.get("title", ""),
+            parent=self,
+        )
+        self._cover_worker.cover_fetched.connect(self._on_cover_fetched)
+        self._cover_worker.start()
+
+    def _on_cover_fetched(self, album_id: str, saved_path: str):
+        """Cache downloaded cover in SQLite and refresh views if still on the same album."""
+        self.db.save_album_cover(album_id, saved_path)
+        if album_id == self.current_album_id():
+            self.cover_changed.emit(saved_path)
