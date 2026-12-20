@@ -6,6 +6,7 @@ from ui.lyrics_view import LyricsView
 from ui.draw_view import DrawingModel, DrawView, DrawExpandedView
 from data.db_manager import DatabaseManager
 from core.theme_manager import ThemeManager
+from ui.welcome_view import WelcomeView
 
 SCREEN_W = 800
 SCREEN_H = 480
@@ -16,6 +17,7 @@ VIEW_PLAYER = 1         # Screen 1: Main player (star)
 VIEW_LYRICS = 2         # Screen 2: Editable lyrics
 VIEW_DRAW = 3           # Screen 3: Drawing canvas (compact)
 VIEW_DRAW_EXPANDED = 4  # Screen 3.1: Drawing canvas (expanded)
+VIEW_WELCOME = 5        # Startup screen (shown only once on launch)
 
 
 class MainWindow(QMainWindow):
@@ -55,15 +57,19 @@ class MainWindow(QMainWindow):
         )
         self.draw_expanded_view.navigate_requested.connect(self.go_to)
 
+        self.welcome_view = WelcomeView()
+        self.welcome_view.start_requested.connect(lambda: self.go_to(VIEW_SKINS))
+
         # Register views in the exact order of the constants
         self.stack.addWidget(self.skins_view)          # 0
         self.stack.addWidget(self.player_view)         # 1
         self.stack.addWidget(self.lyrics_view)         # 2
         self.stack.addWidget(self.draw_view)           # 3
         self.stack.addWidget(self.draw_expanded_view)  # 4
+        self.stack.addWidget(self.welcome_view)        # 5
 
-        # Always start on Screen 4: Skins (home icon)
-        self.go_to(VIEW_SKINS)
+        # Show Welcome screen once on startup
+        self.go_to(VIEW_WELCOME)
 
     def go_to(self, view_index: int):
         """Switch the visible screen inside QStackedWidget."""

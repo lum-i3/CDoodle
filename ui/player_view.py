@@ -1,7 +1,7 @@
 from pathlib import Path
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QIcon, QPixmap
-from core.theme_manager import PhotoFrame, ThemedView
+from core.theme_manager import PhotoFrame, ThemedView, ClickableProgressBar
 from core.skin_config import SKIN_CUSTOM_PHOTOS, SKIN_CUSTOM_TEXTS
 from PyQt5.QtWidgets import (
     QComboBox,
@@ -12,7 +12,6 @@ from PyQt5.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
-    QProgressBar,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -223,8 +222,9 @@ class PlayerView(ThemedView):
         self.edit_info_btn.clicked.connect(self._on_edit_metadata)
         self.theme.apply_button_icon(self.edit_info_btn, "editar_cancion.png", "Edit", icon_size=(22, 22))
 
-        self.progress = QProgressBar(self)
-        self.progress.setGeometry(320, 122, 316, 8)
+        self.progress = ClickableProgressBar(self)
+        self.progress.seek_requested.connect(self.state.seek_to_percent)
+        self.progress.setGeometry(320, 122, 316, 10)
         self.progress.setRange(0, 100)
         self.progress.setTextVisible(False)
         self.progress.setStyleSheet(

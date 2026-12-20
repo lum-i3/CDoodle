@@ -80,6 +80,45 @@ class _WindowsCDPlayer:
             self._send("close cdplayer")
             self.is_open = False
 
+    def seek_to_percent(self, percent: float):
+        """Jump to a percentage (0-100) within the current CD track using TMSF."""
+        if not self.current_track:
+            return
+        length_str = self._send(f"status cdplayer length track {self.current_track}")
+        parts = length_str.split(":")
+        if len(parts) < 2:
+            return
+        try:
+            mins = int(parts[0])
+            secs = int(parts[1])
+            frames = int(parts[2]) if len(parts) >= 3 else 0
+        except ValueError:
+            return
+
+        total_frames = (mins * 60 + secs) * 75 + frames
+        if total_frames <= 0:
+            return
+
+        clamped = max(0.0, min(99.5, percent))
+        target_frames = int(total_frames * (clamped / 100.0))
+        t_frames = target_frames % 75
+        total_secs = target_frames // 75
+        t_mins = total_secs // 60
+        t_secs = total_secs % 60
+
+        from_pos = f"{self.current_track:02d}:{t_mins:02d}:{t_secs:02d}:{t_frames:02d}"
+        total_str = self._send("status cdplayer number of tracks")
+        total_tracks = int(total_str) if total_str.isdigit() else 0
+
+        was_paused = self._send("status cdplayer mode") == "paused"
+        if total_tracks and self.current_track >= total_tracks:
+            self._send(f"play cdplayer from {from_pos}")
+        else:
+            self._send(f"play cdplayer from {from_pos} to {self.current_track + 1:02d}:00:00:00")
+
+        if was_paused:
+            self._send("pause cdplayer")
+
 
 class AudioEngine:
     """Wrapper around python-mpv (files + Linux CDs) with Windows MCI fallback for CDs."""
@@ -219,3 +258,29 @@ class AudioEngine:
         self.cd_loaded = False
         if not self.is_mock and self.player is not None:
             self.player.stop()
+
+    def seek_to_percent(self, percent: float):
+        """Seek playback to a percentage between 0 and 100."""
+        clamped = max(0.0, min(100.0, float(percent)))
+
+        if self.win_cd is not None and getattr(self, "using_win_cd", False):
+            self.win_cd.seek_to_percent(clamped)
+            return
+
+        if self.is_mock or self.player is None:
+            return
+
+        try:
+            # Handle Linux physical CD chapter bounds if active
+            if hasattr(self, "_get_chapter_bounds") and getattr(self, "using_cdda", False):
+                start, end = self._get_chapter_bounds()
+                if end > start:
+                    target = start + (end - start) * (clamped / 100.0)
+                    self.player.seek(target, reference="absolute")
+                    return
+
+            duration = self.player.duration
+            if duration and duration > 0:
+                self.player.seek(duration * (clamped / 100.0), reference="absolute")
+        except Exception as err:
+            print(f"[AudioEngine] Seek failed: {err}")

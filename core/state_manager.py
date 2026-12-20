@@ -174,3 +174,9 @@ class StateManager(QObject):
 
         track["title"] = clean_title
         self.track_changed.emit(clean_title, clean_album)
+
+    def seek_to_percent(self, percent: int):
+        """Seek the current track and immediately sync progress bars and karaoke lyrics."""
+        self.audio.seek_to_percent(percent)
+        self.progress_changed.emit(percent)
+        self.time_changed.emit(self.audio.get_time_pos())

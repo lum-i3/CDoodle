@@ -1,9 +1,11 @@
 from pathlib import Path
 from PyQt5.QtCore import QObject, QSize, pyqtSignal
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPixmap
-from PyQt5.QtWidgets import QPushButton, QWidget
+from PyQt5.QtWidgets import QPushButton, QWidget, QProgressBar
 from PyQt5.QtCore import Qt
 
+ASSETS_DIR = Path("assets")
+SKINS_DIR = ASSETS_DIR / "skins"
 SKINS_DIR = Path("assets") / "skins"
 # Scale down tightly cropped icons so they match the visual size of padded icons
 ICON_SCALE_OVERRIDES = {
@@ -14,7 +16,6 @@ ICON_SCALE_OVERRIDES = {
 
 class ThemeManager(QObject):
     """Loads Penpot PNG assets for the active skin with safe fallbacks."""
-
     skin_changed = pyqtSignal(str)
 
     def __init__(self, initial_skin: str = "bedroom", parent=None):
@@ -95,7 +96,15 @@ class ThemedView(QWidget):
         self._reload_background()
 
     def _reload_background(self):
+        # 1. Try skin-specific background (assets/skins/<skin>/backgrounds/)
         self.bg_pixmap = self.theme.get_pixmap(f"backgrounds/{self.bg_filename}")
+
+        # 2. Fallback to global background in assets/ (e.g., Pantalla_menu.png)
+        if self.bg_pixmap.isNull():
+            global_path = ASSETS_DIR / self.bg_filename
+            if global_path.exists():
+                self.bg_pixmap = QPixmap(str(global_path))
+
         self.update()
 
     def paintEvent(self, event):
@@ -145,3 +154,28 @@ class PhotoFrame(QWidget):
             crop_y = (scaled.height() - inner.height()) // 2
             painter.drawPixmap(inner, scaled, scaled.rect().adjusted(crop_x, crop_y, -crop_x, -crop_y))
         painter.end()
+
+class ClickableProgressBar(QProgressBar):
+    """Progress bar that supports click and drag seeking while keeping QProgressBar styling."""
+
+    seek_requested = pyqtSignal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setCursor(Qt.PointingHandCursor)
+
+    def _emit_seek(self, x_pos: int):
+        ratio = max(0.0, min(1.0, x_pos / max(1, self.width())))
+        percent = int(ratio * 100)
+        self.setValue(percent)
+        self.seek_requested.emit(percent)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._emit_seek(event.x())
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if event.buttons() & Qt.LeftButton:
+            self._emit_seek(event.x())
+        super().mouseMoveEvent(event)

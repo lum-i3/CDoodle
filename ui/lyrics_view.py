@@ -6,14 +6,13 @@ from PyQt5.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QProgressBar,
     QPushButton,
     QStackedWidget,
     QTextEdit,
 )
 from core.lyrics_fetcher import LyricsFetchWorker, get_active_line_index, parse_lrc
 from core.skin_config import SKIN_CUSTOM_TEXTS
-from core.theme_manager import ThemedView
+from core.theme_manager import ThemedView, ClickableProgressBar
 from ui.player_view import SpinningCD
 
 
@@ -66,8 +65,9 @@ class LyricsView(ThemedView):
         next_btn.clicked.connect(self.state.next_track)
         self.theme.apply_button_icon(next_btn, "siguiente.png", ">>", icon_size=(32, 32))
 
-        self.progress = QProgressBar(self)
-        self.progress.setGeometry(314, 102, 438, 8)
+        self.progress = ClickableProgressBar(self)
+        self.progress.seek_requested.connect(self.state.seek_to_percent)
+        self.progress.setGeometry(314, 102, 438, 10)
         self.progress.setRange(0, 100)
         self.progress.setTextVisible(False)
         self.progress.setStyleSheet(
