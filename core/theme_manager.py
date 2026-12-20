@@ -5,7 +5,12 @@ from PyQt5.QtWidgets import QPushButton, QWidget
 from PyQt5.QtCore import Qt
 
 SKINS_DIR = Path("assets") / "skins"
-
+# Scale down tightly cropped icons so they match the visual size of padded icons
+ICON_SCALE_OVERRIDES = {
+    "cd.png": 0.82,
+    "usb.png": 0.82,
+    "pausa.png": 0.82,
+}
 
 class ThemeManager(QObject):
     """Loads Penpot PNG assets for the active skin with safe fallbacks."""
@@ -45,9 +50,19 @@ class ThemeManager(QObject):
         """Apply a PNG icon from buttons/ if available; fall back to text otherwise."""
         full_path = self.asset_path(f"buttons/{icon_name}")
         if full_path.exists():
+            scale = ICON_SCALE_OVERRIDES.get(icon_name, 1.0)
+            target_w = max(1, int(icon_size[0] * scale))
+            target_h = max(1, int(icon_size[1] * scale))
+
+            scaled_pix = QPixmap(str(full_path)).scaled(
+                target_w,
+                target_h,
+                Qt.KeepAspectRatio,
+                Qt.SmoothTransformation,
+            )
             button.setText("")
-            button.setIcon(QIcon(str(full_path)))
-            button.setIconSize(QSize(icon_size[0], icon_size[1]))
+            button.setIcon(QIcon(scaled_pix))
+            button.setIconSize(QSize(target_w, target_h))
             if transparent_bg:
                 button.setStyleSheet(
                     "QPushButton { background-color: transparent; border: none; }"
