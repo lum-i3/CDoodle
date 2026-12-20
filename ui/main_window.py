@@ -55,8 +55,6 @@ class MainWindow(QMainWindow):
         )
         self.draw_expanded_view.navigate_requested.connect(self.go_to)
 
-        self.theme_manager = ThemeManager("bedroom")
-
         # Register views in the exact order of the constants
         self.stack.addWidget(self.skins_view)          # 0
         self.stack.addWidget(self.player_view)         # 1

@@ -1,168 +1,123 @@
 from PyQt5.QtCore import Qt, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QFont
+from PyQt5.QtGui import QColor, QFont, QIcon
 from PyQt5.QtWidgets import (
     QAbstractItemView,
-    QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QStackedWidget,
     QTextEdit,
-    QVBoxLayout,
-    QWidget,
 )
-from ui.player_view import SpinningCD
 from core.lyrics_fetcher import LyricsFetchWorker, get_active_line_index, parse_lrc
+from core.skin_config import SKIN_CUSTOM_TEXTS
 from core.theme_manager import ThemedView
+from ui.player_view import SpinningCD
+
 
 class LyricsView(ThemedView):
-    """Screen 2: Spinning CD, playback controls, and editable lyrics per track."""
+    """Screen 2: Synced karaoke view and plain-text lyrics editor styled with Penpot assets."""
 
-    # Emits target view index (0=Skins, 1=Player, 3=Draw)
     navigate_requested = pyqtSignal(int)
 
     def __init__(self, state_manager, theme_manager, parent=None):
-        super().__init__(theme_manager, "lyrics_bg.png", fallback_color="#C5CAE9", parent=parent)
+        super().__init__(theme_manager, "Pantalla_2_Lyrics.png", fallback_color="#C5CAE9", parent=parent)
         self.state = state_manager
-
-        main_layout = QHBoxLayout(self)
-        main_layout.setContentsMargins(20, 20, 20, 20)
-        main_layout.setSpacing(20)
-
-        # Left panel: Reused SpinningCD inside the tray
-        cd_container = QWidget()
-        cd_container.setFixedWidth(280)
-        cd_container.setStyleSheet(
-            "background-color: #ECEFF1; border: 2px solid #CFD8DC; border-radius: 20px;"
-        )
-        cd_layout = QVBoxLayout(cd_container)
-        cd_layout.setAlignment(Qt.AlignCenter)
-
-        self.cd_widget = SpinningCD(size=240, theme_manager=self.theme)
-        cd_layout.addWidget(self.cd_widget)
-
-        # Right panel: Compact playback card + Editable lyrics + Navigation bar
-        right_layout = QVBoxLayout()
-        right_layout.setSpacing(12)
-
-        # 1. Compact pink playback card
-        player_card = QWidget()
-        player_card.setFixedHeight(96)
-        player_card.setStyleSheet(
-            "background-color: #FCE4EC; border: 2px solid #F48FB1; border-radius: 16px;"
-        )
-        card_layout = QVBoxLayout(player_card)
-        card_layout.setContentsMargins(14, 10, 14, 10)
-        card_layout.setSpacing(6)
-
-        top_row = QHBoxLayout()
-        info_col = QVBoxLayout()
-        info_col.setSpacing(0)
-
-        self.song_label = QLabel()
-        self.song_label.setStyleSheet(
-            "font-size: 16px; font-weight: bold; color: #880E4F; border: none;"
-        )
-        self.album_label = QLabel()
-        self.album_label.setStyleSheet(
-            "font-size: 11px; color: #AD1457; border: none;"
-        )
-        info_col.addWidget(self.song_label)
-        info_col.addWidget(self.album_label)
-
-        ctrl_style = (
-            "QPushButton { background-color: #F48FB1; color: #FFFFFF; font-size: 12px;"
-            " font-weight: bold; border-radius: 8px; border: none; }"
-            "QPushButton:pressed { background-color: #EC407A; }"
-        )
-        prev_btn = QPushButton("Prev")
-        self.play_btn = QPushButton("Pause")
-        next_btn = QPushButton("Next")
-
-        for btn in (prev_btn, self.play_btn, next_btn):
-            btn.setFixedSize(56, 34)
-            btn.setStyleSheet(ctrl_style)
-
-        prev_btn.clicked.connect(self.state.prev_track)
-        self.play_btn.clicked.connect(self.state.toggle_play)
-        next_btn.clicked.connect(self.state.next_track)
-
-        top_row.addLayout(info_col)
-        top_row.addStretch()
-        top_row.addWidget(prev_btn)
-        top_row.addWidget(self.play_btn)
-        top_row.addWidget(next_btn)
-
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 100)
-        self.progress.setValue(0)
-        self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(8)
-        self.progress.setStyleSheet(
-            "QProgressBar { background-color: #FFFFFF; border-radius: 4px; border: none; }"
-            "QProgressBar::chunk { background-color: #F06292; border-radius: 4px; }"
-        )
-
-        card_layout.addLayout(top_row)
-        card_layout.addWidget(self.progress)
-
-        # 2. Editable lyrics container
-        lyrics_card = QWidget()
-        lyrics_card.setStyleSheet(
-            "background-color: #FFF9FB; border: 2px solid #F8BBD0; border-radius: 16px;"
-        )
-        lyrics_layout = QVBoxLayout(lyrics_card)
-        lyrics_layout.setContentsMargins(12, 10, 12, 10)
-        lyrics_layout.setSpacing(6)
-
-        header_row = QHBoxLayout()
-        lyrics_title = QLabel("Lyrics (Editable)")
-        lyrics_title.setStyleSheet(
-            "font-size: 13px; font-weight: bold; color: #880E4F; border: none;"
-        )
-
         self.fetch_worker = None
         self.parsed_lyrics = []
         self.current_lyric_idx = -1
 
-        self.mode_btn = QPushButton("Edit")
-        self.mode_btn.setFixedSize(64, 28)
-        self.mode_btn.setStyleSheet(
-            "QPushButton { background-color: #F48FB1; color: #FFFFFF; font-size: 12px;"
-            " font-weight: bold; border-radius: 8px; border: none; }"
-            "QPushButton:pressed { background-color: #EC407A; }"
-        )
-        self.mode_btn.clicked.connect(self._toggle_lyrics_mode)
+        # 1. Spinning CD in the exact same position as PlayerView
+        self.cd_widget = SpinningCD(size=316, theme_manager=self.theme, parent=self)
+        self.cd_widget.move(-71, 67)
 
-        self.fetch_btn = QPushButton("Fetch .lrc")
-        self.fetch_btn.setFixedSize(88, 28)
-        self.fetch_btn.setStyleSheet(
-            "QPushButton { background-color: #7E57C2; color: #FFFFFF; font-size: 12px;"
-            " font-weight: bold; border-radius: 8px; border: none; }"
-            "QPushButton:pressed { background-color: #5E35B1; }"
-            "QPushButton:disabled { background-color: #B39DDB; }"
+        # 2. Top pink card: track title, album, playback controls, and progress bar
+        self.song_label = QLabel(self)
+        self.song_label.setGeometry(320, 42, 265, 30)
+        self.song_label.setStyleSheet(
+            "background-color: transparent; font-size: 20px; font-weight: bold; color: #5D2A42;"
         )
+
+        self.album_label = QLabel(self)
+        self.album_label.setGeometry(320, 72, 265, 20)
+        self.album_label.setStyleSheet(
+            "background-color: transparent; font-size: 12px; color: #8E4A65;"
+        )
+
+        self.cd_btn = QPushButton(self)
+        self.cd_btn.setGeometry(596, 45, 36, 36)
+        self.cd_btn.clicked.connect(self._on_load_cd)
+        self.theme.apply_button_icon(self.cd_btn, "cd.png", "CD", icon_size=(32, 32))
+
+        prev_btn = QPushButton(self)
+        prev_btn.setGeometry(638, 45, 36, 36)
+        prev_btn.clicked.connect(self.state.prev_track)
+        self.theme.apply_button_icon(prev_btn, "anterior.png", "<<", icon_size=(32, 32))
+
+        self.play_btn = QPushButton(self)
+        self.play_btn.setGeometry(680, 45, 36, 36)
+        self.play_btn.clicked.connect(self.state.toggle_play)
+        self.theme.apply_button_icon(self.play_btn, "pausa.png", "||", icon_size=(32, 32))
+
+        next_btn = QPushButton(self)
+        next_btn.setGeometry(722, 45, 36, 36)
+        next_btn.clicked.connect(self.state.next_track)
+        self.theme.apply_button_icon(next_btn, "siguiente.png", ">>", icon_size=(32, 32))
+
+        self.progress = QProgressBar(self)
+        self.progress.setGeometry(314, 102, 438, 8)
+        self.progress.setRange(0, 100)
+        self.progress.setTextVisible(False)
+        self.progress.setStyleSheet(
+            "QProgressBar { background-color: #FFFFFF; border-radius: 4px; border: none; }"
+            "QProgressBar::chunk { background-color: #E07A9F; border-radius: 4px; }"
+        )
+
+        # 3. Yellow lyrics card: action buttons (Edit/Sync, Fetch .lrc, Save)
+        self.mode_btn = QPushButton(self)
+        self.mode_btn.setGeometry(666, 168, 28, 28)
+        self.mode_btn.setToolTip("Toggle Edit / Sync")
+        self.mode_btn.clicked.connect(self._toggle_mode)
+        self.theme.apply_button_icon(self.mode_btn, "editar.png", "Edit", icon_size=(22, 22))
+
+        self.fetch_btn = QPushButton(self)
+        self.fetch_btn.setGeometry(698, 168, 28, 28)
+        self.fetch_btn.setToolTip("Fetch .lrc from LRCLIB")
         self.fetch_btn.clicked.connect(self._fetch_lyrics)
+        self.theme.apply_button_icon(self.fetch_btn, "descarga_lyrics.png", "Get", icon_size=(22, 22))
 
-        self.save_btn = QPushButton("Save Lyrics")
-        self.save_btn.setFixedSize(96, 28)
-        self.save_btn.setStyleSheet(
-            "QPushButton { background-color: #AD1457; color: #FFFFFF; font-size: 12px;"
-            " font-weight: bold; border-radius: 8px; border: none; }"
-            "QPushButton:pressed { background-color: #880E4F; }"
-        )
+        self.save_btn = QPushButton(self)
+        self.save_btn.setGeometry(730, 168, 28, 28)
+        self.save_btn.setToolTip("Save Lyrics")
         self.save_btn.clicked.connect(self._save_lyrics)
+        self.theme.apply_button_icon(self.save_btn, "guardar_lyrics.png", "Save", icon_size=(22, 22))
 
-        header_row.addWidget(lyrics_title)
-        header_row.addStretch()
-        header_row.addWidget(self.mode_btn)
-        header_row.addWidget(self.fetch_btn)
-        header_row.addWidget(self.save_btn)
+        # Header label inside the yellow lyrics card
+        self.header_label = QLabel("Lyrics", self)
+        self.header_label.setGeometry(320, 166, 75, 28)
+        self.header_label.setStyleSheet(
+            "background-color: transparent; color: #C96F28; font-size: 16px; font-weight: bold;"
+        )
 
-        # Mini stack: index 0 = synced reader, index 1 = plain text editor
-        self.lyrics_stack = QStackedWidget()
+        # Status feedback label next to the "Lyrics" header
+        self.status_label = QLabel("", self)
+        self.status_label.setGeometry(400, 170, 250, 22)
+        self.status_label.setStyleSheet(
+            "background-color: transparent; color: #C25E28; font-size: 11px; font-weight: bold;"
+        )
+
+        # 4. Synced karaoke list (0) + plain-text editor (1) inside the yellow card
+        self.lyrics_stack = QStackedWidget(self)
+        self.lyrics_stack.setGeometry(316, 198, 444, 156)
+        self.lyrics_stack.setStyleSheet("background-color: transparent;")
+
+        scrollbar_qss = (
+            "QScrollBar:vertical { background: #FFFDF7; width: 8px; border-radius: 4px; }"
+            "QScrollBar::handle:vertical { background: #F4A236; border-radius: 4px; min-height: 24px; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+        )
 
         self.synced_list = QListWidget()
         self.synced_list.setWordWrap(True)
@@ -170,54 +125,52 @@ class LyricsView(ThemedView):
         self.synced_list.setSelectionMode(QAbstractItemView.NoSelection)
         self.synced_list.setFocusPolicy(Qt.NoFocus)
         self.synced_list.setStyleSheet(
-            "QListWidget { background-color: #FFFFFF; border: 1px solid #F8BBD0;"
-            " border-radius: 8px; padding: 6px; }"
-            "QListWidget::item { padding: 4px 6px; border-radius: 6px; }"
+            "QListWidget { background-color: transparent; border: none; color: #5D4037; font-size: 18px; }"
+            "QListWidget::item { padding: 5px 8px; }"
+            + scrollbar_qss
         )
 
         self.lyrics_editor = QTextEdit()
         self.lyrics_editor.setAcceptRichText(False)
-        self.lyrics_editor.setPlaceholderText("Write or paste song lyrics here...")
+        self.lyrics_editor.setPlaceholderText("Write or fetch .lrc lyrics for this track...")
         self.lyrics_editor.setStyleSheet(
-            "QTextEdit { background-color: #FFFFFF; color: #2B2B2B; font-size: 13px;"
-            " border: 1px solid #F8BBD0; border-radius: 8px; padding: 6px; }"
+            "QTextEdit { background-color: rgba(255, 255, 255, 110); border: 1px solid #F4C46B;"
+            " border-radius: 8px; color: #5D4037; font-size: 18px; padding: 6px; }"
+            + scrollbar_qss
         )
 
-        self.lyrics_stack.addWidget(self.synced_list)   # 0: Synced view
-        self.lyrics_stack.addWidget(self.lyrics_editor)  # 1: Edit view
+        self.lyrics_stack.addWidget(self.synced_list)   # 0: Synced karaoke view
+        self.lyrics_stack.addWidget(self.lyrics_editor)  # 1: Plain-text editor
 
-        lyrics_layout.addLayout(header_row)
-        lyrics_layout.addWidget(self.lyrics_stack)
-
-        # 3. Green navigation bar (Home / Skins, Star / Player, Pencil / Draw)
-        nav_card = QWidget()
-        nav_card.setFixedHeight(64)
-        nav_card.setStyleSheet(
-            "background-color: #DCEDC8; border: 2px solid #AED581; border-radius: 14px;"
-        )
-        nav_layout = QHBoxLayout(nav_card)
-        nav_layout.setContentsMargins(14, 8, 14, 8)
-        nav_layout.setSpacing(12)
-
-        nav_style = (
-            "QPushButton { background-color: #AED581; color: #33691E; font-size: 13px;"
-            " font-weight: bold; border-radius: 10px; border: none; }"
-            "QPushButton:pressed { background-color: #9CCC65; }"
+        # 5. Editable note text on the bottom-left white card (change in core/skin_config.py)
+        self.note_label = QLabel(SKIN_CUSTOM_TEXTS["lyrics_note"], self)
+        self.note_label.setGeometry(316, 384, 150, 68)
+        self.note_label.setAlignment(Qt.AlignCenter)
+        self.note_label.setStyleSheet(
+            "background-color: transparent; color: #5D4037; font-size: 18px; font-weight: bold;"
         )
 
-        for label, target_idx in [("Home (Skins)", 0), ("Star (Player)", 1), ("Draw", 3)]:
-            btn = QPushButton(label)
-            btn.setFixedHeight(42)
-            btn.setStyleSheet(nav_style)
+        # 6. Green navigation bar (Home / Skins, Draw, Player / Star)
+        nav_items = [
+            (572, "botoncasa.png", "Home", 0),
+            (634, "botoncrayon.png", "Draw", 3),
+            (696, "botonestrella.png", "Player", 1),
+        ]
+        for x_pos, icon_file, fallback, target_idx in nav_items:
+            btn = QPushButton(self)
+            btn.setGeometry(x_pos, 386, 60, 60)
             btn.clicked.connect(lambda _, idx=target_idx: self.navigate_requested.emit(idx))
-            nav_layout.addWidget(btn)
+            self.theme.apply_button_icon(btn, icon_file, fallback, icon_size=(54, 54))
 
-        right_layout.addWidget(player_card)
-        right_layout.addWidget(lyrics_card, stretch=1)
-        right_layout.addWidget(nav_card)
-
-        main_layout.addWidget(cd_container)
-        main_layout.addLayout(right_layout)
+        # 7. Top overlay with flowers/stars (never blocks mouse clicks)
+        self.stickers_overlay = QLabel(self)
+        self.stickers_overlay.setGeometry(0, 0, 800, 480)
+        self.stickers_overlay.setStyleSheet("background-color: transparent;")
+        self.stickers_overlay.setAttribute(Qt.WA_TransparentForMouseEvents)
+        overlay_pix = self.theme.get_pixmap("overlays/Pantalla 2_OverlayLyrics.png")
+        if not overlay_pix.isNull():
+            self.stickers_overlay.setPixmap(overlay_pix)
+            self.stickers_overlay.setScaledContents(True)
 
         # Subscribe to shared state signals
         self.state.track_changed.connect(self._on_track_changed)
@@ -225,92 +178,108 @@ class LyricsView(ThemedView):
         self.state.progress_changed.connect(self.progress.setValue)
         self.state.time_changed.connect(self._on_time_changed)
 
-        # Initialize with current track and state
         title, album = self.state.current_track()
         self._on_track_changed(title, album)
         self._on_playback_changed(self.state.is_playing)
 
+    def _show_status(self, message: str, duration_ms: int = 1800):
+        self.status_label.setText(message)
+        if duration_ms > 0:
+            QTimer.singleShot(duration_ms, lambda: self.status_label.setText(""))
+
     def _on_track_changed(self, title: str, album: str):
         self.song_label.setText(title)
         self.album_label.setText(album)
-        saved_text = self.state.db.get_lyrics(self.state.current_track_id())
-        self.lyrics_editor.setPlainText(saved_text)
-        self._load_synced_view(saved_text)
-
-    def _save_lyrics(self):
-        track_id = self.state.current_track_id()
-        text = self.lyrics_editor.toPlainText()
-        self.state.db.save_lyrics(track_id, text)
-        self._load_synced_view(text)
-        self.save_btn.setText("Saved!")
-        QTimer.singleShot(1200, lambda: self.save_btn.setText("Save Lyrics"))
+        icon_name = "usb.png" if self.state.is_cd_mode() else "cd.png"
+        self.theme.apply_button_icon(self.cd_btn, icon_name, "CD", icon_size=(32, 32))
+        self._load_lyrics()
 
     def _on_playback_changed(self, is_playing: bool):
         self.cd_widget.set_playing(is_playing)
-        self.play_btn.setText("Pause" if is_playing else "Play")
+        icon_name = "pausa.png" if is_playing else "play.png"
+        fallback = "||" if is_playing else ">"
+        self.theme.apply_button_icon(self.play_btn, icon_name, fallback, icon_size=(32, 32))
 
-    def _fetch_lyrics(self):
-        if self.fetch_worker is not None and self.fetch_worker.isRunning():
+    def _on_load_cd(self):
+        if self.state.is_cd_mode():
+            self.state.load_local_files()
+            self.theme.apply_button_icon(self.cd_btn, "cd.png", "CD", icon_size=(32, 32))
             return
 
+        loaded, warning_msg = self.state.load_cd()
+        if loaded:
+            self.theme.apply_button_icon(self.cd_btn, "usb.png", "Local", icon_size=(32, 32))
+            if warning_msg:
+                QMessageBox.warning(self, "CD Metadata Unavailable", warning_msg)
+        else:
+            self._show_status("No CD detected")
+
+    def _load_lyrics(self):
+        track_id = self.state.current_track_id()
+        raw_text = self.state.db.get_lyrics(track_id)
+        self.lyrics_editor.setPlainText(raw_text)
+        self._rebuild_synced_view(raw_text)
+
+    def _rebuild_synced_view(self, raw_text: str):
+        self.synced_list.clear()
+        self.parsed_lyrics = parse_lrc(raw_text)
+        self.current_lyric_idx = -1
+
+        if self.parsed_lyrics:
+            for _, line in self.parsed_lyrics:
+                item = QListWidgetItem(line)
+                item.setTextAlignment(Qt.AlignCenter)
+                self.synced_list.addItem(item)
+            self.lyrics_stack.setCurrentIndex(0)
+        elif raw_text.strip():
+            for line in raw_text.splitlines():
+                item = QListWidgetItem(line)
+                item.setTextAlignment(Qt.AlignCenter)
+                self.synced_list.addItem(item)
+            self.lyrics_stack.setCurrentIndex(0)
+        else:
+            self.lyrics_stack.setCurrentIndex(1)
+
+    def _toggle_mode(self):
+        if self.lyrics_stack.currentIndex() == 0:
+            self.lyrics_stack.setCurrentIndex(1)
+            self._show_status("Edit mode")
+        else:
+            self._rebuild_synced_view(self.lyrics_editor.toPlainText())
+            self._show_status("Sync mode")
+
+    def _save_lyrics(self):
+        track_id = self.state.current_track_id()
+        raw_text = self.lyrics_editor.toPlainText()
+        self.state.db.save_lyrics(track_id, raw_text)
+        self._rebuild_synced_view(raw_text)
+        self._show_status("Saved!")
+
+    def _fetch_lyrics(self):
+        if self.fetch_worker and self.fetch_worker.isRunning():
+            return
         track = self.state.current_track_info()
         self.fetch_btn.setEnabled(False)
-        self.fetch_btn.setText("Loading...")
+        self._show_status("Fetching .lrc...", duration_ms=0)
 
         self.fetch_worker = LyricsFetchWorker(
             track_id=track["db_id"],
             title=track["title"],
-            artist=track.get("artist", "Unknown Artist"),
-            album=track["album"],
-            parent=self,
+            artist=track.get("artist", ""),
+            album=track.get("album", ""),
         )
         self.fetch_worker.finished_fetch.connect(self._on_lyrics_fetched)
         self.fetch_worker.start()
 
     def _on_lyrics_fetched(self, lyrics_text: str, status: str):
+        self.fetch_btn.setEnabled(True)
         if lyrics_text and self.fetch_worker.track_id == self.state.current_track_id():
             self.lyrics_editor.setPlainText(lyrics_text)
             self.state.db.save_lyrics(self.fetch_worker.track_id, lyrics_text)
-            self._load_synced_view(lyrics_text)
-
-        self.fetch_btn.setEnabled(True)
-        self.fetch_btn.setText(status)
-        QTimer.singleShot(1500, lambda: self.fetch_btn.setText("Fetch .lrc"))
-
-    def _toggle_lyrics_mode(self):
-        if self.lyrics_stack.currentIndex() == 0:
-            self.lyrics_stack.setCurrentIndex(1)
-            self.mode_btn.setText("Sync")
-        else:
-            self._load_synced_view(self.lyrics_editor.toPlainText())
-            self.lyrics_stack.setCurrentIndex(0)
-            self.mode_btn.setText("Edit")
-
-    def _load_synced_view(self, raw_text: str):
-        self.synced_list.clear()
-        self.current_lyric_idx = -1
-        self.parsed_lyrics = parse_lrc(raw_text)
-
-        base_font = QFont()
-        base_font.setPointSize(10)
-
-        if self.parsed_lyrics:
-            lines_to_show = [text for _ts, text in self.parsed_lyrics]
-        elif raw_text.strip():
-            # Plain lyrics without timestamps: display lines without highlighting
-            lines_to_show = [line for line in raw_text.splitlines()]
-        else:
-            lines_to_show = ["No lyrics yet. Click 'Fetch .lrc' or 'Edit'."]
-
-        for text in lines_to_show:
-            item = QListWidgetItem(text)
-            item.setTextAlignment(Qt.AlignCenter)
-            item.setFont(base_font)
-            item.setForeground(QColor("#757575"))
-            self.synced_list.addItem(item)
+            self._rebuild_synced_view(lyrics_text)
+        self._show_status(status)
 
     def _on_time_changed(self, current_time: float):
-        # Skip highlighting if there are no .lrc timestamps or user is editing
         if not self.parsed_lyrics or self.lyrics_stack.currentIndex() != 0:
             return
 
@@ -321,21 +290,17 @@ class LyricsView(ThemedView):
         # Reset previous highlighted line
         if 0 <= self.current_lyric_idx < self.synced_list.count():
             prev_item = self.synced_list.item(self.current_lyric_idx)
-            prev_font = prev_item.font()
-            prev_font.setBold(False)
-            prev_font.setPointSize(10)
-            prev_item.setFont(prev_font)
-            prev_item.setForeground(QColor("#757575"))
-            prev_item.setBackground(QColor(Qt.transparent))
+            prev_item.setForeground(QColor("#5D4037"))
+            font = prev_item.font()
+            font.setBold(False)
+            prev_item.setFont(font)
 
-        # Highlight new active line and center it smoothly
+        # Highlight active line and center it smoothly
         active_item = self.synced_list.item(active_idx)
-        active_font = active_item.font()
-        active_font.setBold(True)
-        active_font.setPointSize(11)
-        active_item.setFont(active_font)
-        active_item.setForeground(QColor("#880E4F"))
-        active_item.setBackground(QColor("#FCE4EC"))
-        self.synced_list.scrollToItem(active_item, QAbstractItemView.PositionAtCenter)
+        active_item.setForeground(QColor("#AD1457"))
+        font = active_item.font()
+        font.setBold(True)
+        active_item.setFont(font)
 
+        self.synced_list.scrollToItem(active_item, QAbstractItemView.PositionAtCenter)
         self.current_lyric_idx = active_idx
