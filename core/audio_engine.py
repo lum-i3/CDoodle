@@ -1,5 +1,6 @@
 import ctypes
 import os
+import time
 from pathlib import Path
 
 os.environ["PATH"] = str(Path.cwd()) + os.pathsep + os.environ.get("PATH", "")
@@ -19,6 +20,8 @@ class _WindowsCDPlayer:
         self.is_open = False
         self.current_track = 1
         self.track_duration_sec = 0.0
+        self.last_device = "E:"
+        self.last_known_pos_sec = 0.0
 
     def _send(self, command: str) -> str:
         buf = ctypes.create_unicode_buffer(256)
@@ -49,6 +52,10 @@ class _WindowsCDPlayer:
         else:
             self._send(f"play cdplayer from {track_num} to {track_num + 1}")
 
+        if device:
+            self.last_device = device
+        self.last_known_pos_sec = 0.0
+
     def set_paused(self, paused: bool):
         if not self.is_open:
             return
@@ -62,8 +69,9 @@ class _WindowsCDPlayer:
         # Format is TT:MM:SS:FF
         parts = pos.split(":")
         if len(parts) >= 3 and parts[1].isdigit() and parts[2].isdigit():
-            return float(int(parts[1]) * 60 + int(parts[2]))
-        return 0.0
+            pos_sec = float(int(parts[1]) * 60 + int(parts[2]))
+            self.last_known_pos_sec = pos_sec
+            return pos_sec
 
     def get_progress_percent(self) -> int:
         if self.track_duration_sec <= 0:
@@ -123,6 +131,78 @@ class _WindowsCDPlayer:
         if was_paused:
             self._send("pause cdplayer")
 
+    def is_finished(self) -> bool:
+        """Return True when MCI reports the current CD track has finished playing."""
+        if not self.is_open:
+            return False
+
+        mode = self._send("status cdplayer mode").strip().lower()
+        if mode in ("stopped", "open"):
+            return True
+
+        self._send("set cdplayer time format tmsf")
+        pos = self._send("status cdplayer position")
+        parts = pos.split(":")
+        if len(parts) >= 3 and parts[0].isdigit():
+            reported_track = int(parts[0])
+            # Drive already crossed into the next track boundary
+            if reported_track > self.current_track:
+                return True
+
+            if parts[1].isdigit() and parts[2].isdigit():
+                pos_sec = float(int(parts[1]) * 60 + int(parts[2]))
+                if self.track_duration_sec > 2.0 and pos_sec >= self.track_duration_sec - 1.0:
+                    return True
+
+        return False
+
+    def recover(self, resume_playback: bool = True):
+        """Force-close a stale MCI handle after laptop sleep and resume from last position."""
+        self._send("stop cdplayer")
+        self._send("close cdplayer")
+        self.is_open = False
+
+        # Reopen fresh connection to the USB CD drive
+        drive = (self.last_device or "E:").rstrip("\\/")
+        self._send(f"open {drive} type cdaudio alias cdplayer shareable")
+        self._send("set cdplayer time format tmsf")
+        self.is_open = True
+
+        # Re-read track duration in case the drive reset
+        self._send("set cdplayer time format milliseconds")
+        ms_str = self._send(f"status cdplayer length track {self.current_track}")
+        if ms_str.isdigit():
+            self.track_duration_sec = int(ms_str) / 1000.0
+
+        # Resume from the last known second on the current track
+        self._send("set cdplayer time format tmsf")
+        pos_sec = int(max(0, self.last_known_pos_sec))
+        t_mins = pos_sec // 60
+        t_secs = pos_sec % 60
+        from_pos = f"{self.current_track:02d}:{t_mins:02d}:{t_secs:02d}:00"
+
+        total_str = self._send("status cdplayer number of tracks")
+        total_tracks = int(total_str) if total_str.isdigit() else 0
+
+        if total_tracks and self.current_track >= total_tracks:
+            self._send(f"play cdplayer from {from_pos}")
+        else:
+            self._send(f"play cdplayer from {from_pos} to {self.current_track + 1:02d}:00:00:00")
+
+        if not resume_playback:
+            self._send("pause cdplayer")
+
+    def set_paused(self, paused: bool):
+        if not self.is_open:
+            return
+        if not paused:
+            mode = self._send("status cdplayer mode").strip().lower()
+            if mode not in ("playing", "paused"):
+                # Stale handle after sleep: reopen and resume cleanly
+                self.recover(resume_playback=True)
+                return
+        self._send("pause cdplayer" if paused else "resume cdplayer")
+
 
 class AudioEngine:
     """Wrapper around python-mpv (files + Linux CDs) with Windows MCI fallback for CDs."""
@@ -133,6 +213,7 @@ class AudioEngine:
         self.is_cd_mode = False
         self.cd_loaded = False
         self.current_cd_chapter = 0
+        self._track_start_ts = 0.0
         self.win_cd = _WindowsCDPlayer() if os.name == "nt" else None
 
         if MPV_AVAILABLE:
@@ -167,6 +248,7 @@ class AudioEngine:
         self.is_cd_mode = True
         chapter_idx = max(0, track_num - 1)
         self.current_cd_chapter = chapter_idx
+        self._track_start_ts = time.monotonic()
 
         # On Windows, use built-in MCI since shinchiro libmpv-2.dll lacks cdda support
         if self.win_cd is not None:
@@ -287,3 +369,30 @@ class AudioEngine:
                 self.player.seek(duration * (clamped / 100.0), reference="absolute")
         except Exception as err:
             print(f"[AudioEngine] Seek failed: {err}")
+
+    def is_track_finished(self) -> bool:
+        """Detect end-of-track across Windows MCI, Linux cdda://, and local libmpv files."""
+        # Grace period while the file or CD drive spins up
+        if time.monotonic() - self._track_start_ts < 2.0:
+            return False
+
+        if self._use_win_cd():
+            return self.win_cd.is_finished()
+
+        if self.is_mock or self.player is None:
+            return False
+
+        if self.is_cd_mode:
+            # In Linux cdda://, mpv either advances chapter automatically or goes idle
+            current_ch = self.player.chapter
+            if current_ch is not None and current_ch != self.current_cd_chapter:
+                return True
+            return bool(self.player.idle_active)
+
+        return bool(self.player.idle_active or self.player.eof_reached)
+
+    def recover_cd_after_sleep(self, resume_playback: bool = True):
+        """Reinitialize Windows MCI CD playback after a system sleep/wake cycle."""
+        if self._use_win_cd():
+            self._track_start_ts = time.monotonic()
+            self.win_cd.recover(resume_playback=resume_playback)

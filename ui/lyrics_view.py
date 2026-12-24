@@ -87,7 +87,7 @@ class LyricsView(ThemedView):
         self.fetch_btn = QPushButton(self)
         self.fetch_btn.setGeometry(698, 168, 28, 28)
         self.fetch_btn.setToolTip("Fetch .lrc from LRCLIB")
-        self.fetch_btn.clicked.connect(self._fetch_lyrics)
+        self.fetch_btn.clicked.connect(lambda: self.state.auto_fetch_lyrics_for_current(force=True))
         self.theme.apply_button_icon(self.fetch_btn, "descarga_lyrics.png", "Get", icon_size=(22, 22))
 
         self.save_btn = QPushButton(self)
@@ -151,6 +151,9 @@ class LyricsView(ThemedView):
         self.note_label.setStyleSheet(
             "background-color: transparent; color: #5D4037; font-size: 18px; font-weight: bold;"
         )
+
+        self.state.lyrics_updated.connect(self._on_auto_lyrics_updated)
+        self.state.lyrics_status.connect(self._on_lyrics_status)
 
         # 6. Green navigation bar (Home / Skins, Draw, Player / Star)
         nav_items = [
@@ -306,3 +309,19 @@ class LyricsView(ThemedView):
 
         self.synced_list.scrollToItem(active_item, QAbstractItemView.PositionAtCenter)
         self.current_lyric_idx = active_idx
+
+    def _on_auto_lyrics_updated(self, track_id: int, lyrics_text: str):
+        if track_id != self.state.current_track_id():
+            return
+        self.lyrics_editor.setPlainText(lyrics_text)
+        self._rebuild_synced_view(lyrics_text)
+
+    def _on_lyrics_status(self, track_id: int, message: str):
+        if track_id != self.state.current_track_id():
+            return
+        # Show status notice only if there are no saved lyrics yet
+        if not self.lyrics_editor.toPlainText().strip():
+            self.synced_list.clear()
+            item = QListWidgetItem(message)
+            item.setTextAlignment(Qt.AlignCenter)
+            self.synced_list.addItem(item)

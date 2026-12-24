@@ -1,3 +1,5 @@
+import time
+from core.lyrics_fetcher import LyricsFetchWorker
 from pathlib import Path
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 from core.audio_engine import AudioEngine
@@ -18,11 +20,16 @@ class StateManager(QObject):
     progress_changed = pyqtSignal(int)    # (0 to 100)
     time_changed = pyqtSignal(float)      # Current playback time in seconds
     cover_changed = pyqtSignal(str)  # Path to album cover image, or "" for default disc
+    lyrics_updated = pyqtSignal(int, str)  # (track_id, lyrics_text)
+    lyrics_status = pyqtSignal(int, str)   # (track_id, status_message)
 
     def __init__(self, db_manager: DatabaseManager, parent=None):
         super().__init__(parent)
         self.db = db_manager
         self.audio = AudioEngine()
+        self._last_poll_ts = time.time()
+        self._lyrics_worker = None
+        self._attempted_lyrics_ids = set()
 
         scanned = MediaScanner.scan_folder(MUSIC_DIR)
         if scanned:
@@ -131,11 +138,29 @@ class StateManager(QObject):
         self.track_changed.emit(title, album)
         self.cover_changed.emit(self.current_cover_path())
         self.start_playback()
+        self.auto_fetch_lyrics_for_current()
 
     def _poll_progress(self):
-        if self.is_playing:
-            self.progress_changed.emit(self.audio.get_progress_percent())
-            self.time_changed.emit(self.audio.get_time_pos())
+        now = time.time()
+        elapsed = now - self._last_poll_ts
+        self._last_poll_ts = now
+
+        # Detect laptop sleep/wake gap (> 5s between 250ms ticks)
+        if elapsed > 5.0:
+            if self.is_cd_mode():
+                print("[StateManager] Wake from sleep detected. Recovering CD playback...")
+                self.audio.recover_cd_after_sleep(resume_playback=self.is_playing)
+            return
+
+        if not self.is_playing:
+            return
+
+        if self.audio.is_track_finished():
+            self.next_track()
+            return
+
+        self.progress_changed.emit(self.audio.get_progress_percent())
+        self.time_changed.emit(self.audio.get_time_pos())
 
     def is_cd_mode(self) -> bool:
         """Return True if the active playlist comes from a physical Audio CD."""
@@ -181,6 +206,14 @@ class StateManager(QObject):
 
         track["title"] = clean_title
         self.track_changed.emit(clean_title, clean_album)
+        
+        # Retry cover art fetch with the updated metadata
+        self._attempted_cover_ids.discard(self.current_album_id())
+        self.cover_changed.emit(self.current_cover_path())
+
+        # Retry lyrics fetch with the updated metadata
+        self._attempted_lyrics_ids.discard(self.current_track_id())
+        self.auto_fetch_lyrics_for_current()
 
     def seek_to_percent(self, percent: int):
         """Seek the current track and immediately sync progress bars and karaoke lyrics."""
@@ -245,3 +278,53 @@ class StateManager(QObject):
         self.db.save_album_cover(album_id, saved_path)
         if album_id == self.current_album_id():
             self.cover_changed.emit(saved_path)
+
+    def auto_fetch_lyrics_for_current(self, force: bool = False):
+        """Fetch lyrics in the background if not cached in SQLite."""
+        track_id = self.current_track_id()
+        existing = self.db.get_lyrics(track_id)
+        if existing and not force:
+            return
+
+        if not force and track_id in self._attempted_lyrics_ids:
+            self.lyrics_status.emit(track_id, "Lyrics not found for this track.")
+            return
+
+        track = self.current_track_info()
+        title = (track.get("title") or "").strip()
+        album = (track.get("album") or "").strip()
+        artist = (track.get("artist") or "").strip()
+
+        # Skip generic placeholder tracks from unrecognized CDs
+        if not title or title.startswith("Track ") or album.startswith("Audio CD ("):
+            self.lyrics_status.emit(track_id, "Edit track metadata to search lyrics.")
+            return
+
+        if self._lyrics_worker is not None and self._lyrics_worker.isRunning():
+            return
+
+        self._attempted_lyrics_ids.add(track_id)
+        self.lyrics_status.emit(track_id, "Searching lyrics...")
+
+        self._lyrics_worker = LyricsFetchWorker(
+            track_id=track_id,
+            title=title,
+            artist=artist,
+            album=album,
+            parent=self,
+        )
+        self._lyrics_worker.finished_fetch.connect(self._on_auto_lyrics_fetched)
+        self._lyrics_worker.start()
+
+    def _on_auto_lyrics_fetched(self, lyrics_text: str, status: str):
+        track_id = getattr(self._lyrics_worker, "track_id", -1)
+        if lyrics_text:
+            self.db.save_lyrics(track_id, lyrics_text)
+            if track_id == self.current_track_id():
+                self.lyrics_updated.emit(track_id, lyrics_text)
+        else:
+            if track_id == self.current_track_id():
+                self.lyrics_status.emit(
+                    track_id,
+                    "Lyrics not found for this track. Tap Edit to add them manually.",
+                )

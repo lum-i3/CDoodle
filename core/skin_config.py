@@ -11,3 +11,7 @@ SKIN_CUSTOM_PHOTOS = {
     "square": "photos/female_rage.png",
     "wide": "photos/emonuel.png",
 }
+
+SKIN_FONTS = {
+    "bedroom": "Comic Sans MS",
+}

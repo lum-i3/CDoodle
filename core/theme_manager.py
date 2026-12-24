@@ -1,8 +1,9 @@
 from pathlib import Path
 from PyQt5.QtCore import QObject, QSize, pyqtSignal
-from PyQt5.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt5.QtWidgets import QPushButton, QWidget, QProgressBar
 from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QColor, QFontDatabase, QIcon, QPainter, QPixmap
+from core.skin_config import SKIN_FONTS
 
 ASSETS_DIR = Path("assets")
 SKINS_DIR = ASSETS_DIR / "skins"
@@ -75,6 +76,17 @@ class ThemeManager(QObject):
         button.setText(fallback_text)
         return False
 
+    def get_font_family(self) -> str:
+        """Load bundled skin fonts (if present) and return the active skin font family."""
+        fonts_dir = self.skin_path / "fonts"
+        if fonts_dir.exists():
+            for font_file in fonts_dir.glob("*.ttf"):
+                QFontDatabase.addApplicationFont(str(font_file))
+            for font_file in fonts_dir.glob("*.otf"):
+                QFontDatabase.addApplicationFont(str(font_file))
+
+        return SKIN_FONTS.get(self.active_skin, "Segoe UI")
+
 
 class ThemedView(QWidget):
     """Base QWidget that paints a 800x480 skin background behind child layouts."""
@@ -94,6 +106,7 @@ class ThemedView(QWidget):
 
         self.theme.skin_changed.connect(self._reload_background)
         self._reload_background()
+        self._apply_skin_font()
 
     def _reload_background(self):
         # 1. Try skin-specific background (assets/skins/<skin>/backgrounds/)
@@ -105,6 +118,7 @@ class ThemedView(QWidget):
             if global_path.exists():
                 self.bg_pixmap = QPixmap(str(global_path))
 
+        self._apply_skin_font()
         self.update()
 
     def paintEvent(self, event):
@@ -114,6 +128,15 @@ class ThemedView(QWidget):
         else:
             painter.fillRect(self.rect(), QColor(self.fallback_color))
         painter.end()
+
+    def _apply_skin_font(self):
+        # Skip global screens like Pantalla_menu.png so the font only applies to the skin views
+        if self.bg_filename == "Pantalla_menu.png":
+            return
+        font_family = self.theme.get_font_family()
+        self.setStyleSheet(
+            f'QWidget {{ font-family: "{font_family}", "Comic Neue", cursive, sans-serif; }}'
+        )
 
 class PhotoFrame(QWidget):
     """Displays a user-replaceable photo scaled and center-cropped to fill its frame."""
